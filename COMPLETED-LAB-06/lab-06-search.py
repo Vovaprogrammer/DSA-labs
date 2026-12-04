@@ -1,15 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ЛР 6. Линейный, бинарный и интерполяционный поиск — стартовая заготовка.
-
-Заготовка — это каркас, а не решение: заполните все TODO самостоятельно
-в соответствии с КИМ-06 и правилами использования генеративного ИИ
-(docs/ai-verification.md).
+"""ЛР 6. Линейный, бинарный и интерполяционный поиск.
 
 Каждая функция поиска работает с отсортированным по неубыванию массивом
-и возвращает пару (индекс найденного элемента или -1, число сравнений ключей).
+и возвращает пару (индекс или -1, число сравнений ключа с элементами массива).
 
-Запуск: python lab06-search-starter.py --variant N
+Запуск: python COMPLETED-LAB-06/lab-06-search.py --variant 14
 """
 from __future__ import annotations
 
@@ -25,38 +21,69 @@ import time
 
 
 def linear_search(a: list[int], key: int) -> tuple[int, int]:
-    """Линейный поиск первого вхождения key.
+    """Найти первое вхождение ключа последовательным просмотром.
 
-    Возвращает (индекс первого вхождения или -1, число сравнений ключей).
-    Ожидаемая сложность: TODO (обосновать в отчёте).
+    Худшее время O(n), дополнительная память O(1).
     """
-    # TODO: реализовать проход слева направо со счётчиком сравнений
-    raise NotImplementedError
+    for i, value in enumerate(a):
+        if value == key:
+            return i, i + 1
+    return -1, len(a)
 
 
 def binary_search(a: list[int], key: int) -> tuple[int, int]:
-    """Бинарный поиск key в отсортированном массиве.
+    """Найти любое вхождение ключа делением отрезка пополам.
 
-    Возвращает (индекс любого вхождения или -1, число сравнений ключей).
-    Аккуратно поддерживайте инвариант обеих границ lo и hi: искомый элемент,
-    если он есть, всегда лежит в текущем отрезке; цикл обязан завершаться.
-    Ожидаемая сложность: TODO.
+    Худшее время O(log n), дополнительная память O(1).
     """
-    # TODO: реализовать через инвариант границ lo <= hi (или lo < hi — но
-    # TODO: тогда согласовать вычисление mid и сужение отрезка!)
-    raise NotImplementedError
+    lo, hi = 0, len(a) - 1
+    comparisons = 0
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        value = a[mid]
+        comparisons += 1
+        if value == key:
+            return mid, comparisons
+        comparisons += 1
+        if value < key:
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return -1, comparisons
 
 
 def interpolation_search(a: list[int], key: int) -> tuple[int, int]:
-    """Интерполяционный поиск key в отсортированном массиве.
+    """Найти любое вхождение ключа линейной интерполяцией позиции.
 
-    Возвращает (индекс любого вхождения или -1, число сравнений ключей).
-    Позиция зонда: mid = lo + (key - a[lo]) * (hi - lo) // (a[hi] - a[lo]).
-    Обязательно защититься от деления на ноль при a[hi] == a[lo] и от выхода
-    key за пределы [a[lo], a[hi]]. Средняя сложность на равномерных данных: TODO.
+    Среднее время успешного поиска на равномерных ключах O(log log n),
+    худшее время O(n), дополнительная память O(1).
     """
-    # TODO: реализовать с зондом по формуле интерполяции и счётчиком сравнений
-    raise NotImplementedError
+    lo, hi = 0, len(a) - 1
+    comparisons = 0
+    while lo <= hi:
+        lower, upper = a[lo], a[hi]
+        comparisons += 1
+        if key < lower:
+            break
+        comparisons += 1
+        if key > upper:
+            break
+
+        span = upper - lower
+        if span == 0:
+            return lo, comparisons
+
+        pos = lo + (key - lower) * (hi - lo) // span
+        value = a[pos]
+        comparisons += 1
+        if value == key:
+            return pos, comparisons
+        comparisons += 1
+        if value < key:
+            lo = pos + 1
+        else:
+            hi = pos - 1
+    return -1, comparisons
 
 
 # ---------------------------------------------------------------------------
