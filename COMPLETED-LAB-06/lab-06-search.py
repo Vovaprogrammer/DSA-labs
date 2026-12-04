@@ -200,9 +200,9 @@ def run_benchmarks(seed: int) -> None:
         print(f"\nРаспределение: {distribution}")
         for n in SIZES:
             a = make_dataset(n, distribution, rng)
-            for present in (True, False):
-                keys = pick_keys(a, rng, N_KEYS, present)
-                label = "есть" if present else "нет"
+            present_keys = pick_keys(a, rng, N_KEYS, present=True)
+            absent_keys = pick_keys(a, rng, N_KEYS, present=False)
+            for label, keys in (("есть", present_keys), ("нет", absent_keys)):
                 for name, fn in ALGORITHMS:
                     if name == "linear" and n > 30_000:
                         continue  # линейный поиск: большие n занимают минуты
@@ -220,7 +220,6 @@ def main() -> None:
     ap.add_argument("--variant", type=int, required=True, help="номер варианта")
     args = ap.parse_args()
     seed = 30 + args.variant
-    random.seed(seed)
     self_check()
     run_benchmarks(seed)
 
