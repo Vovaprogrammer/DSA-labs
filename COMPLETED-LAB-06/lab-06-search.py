@@ -14,6 +14,7 @@ import bisect
 import random
 import statistics
 import time
+from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # 1. Алгоритмы поиска (реализуются вручную, без in/index/bisect в основной части)
@@ -174,45 +175,80 @@ def self_check() -> None:
 SIZES = [1_000, 3_000, 10_000, 30_000, 100_000]
 REPEATS = 5      # число повторов серии замеров (берётся медиана)
 N_KEYS = 200     # число ключей в одной серии поисков
+DISTRIBUTIONS = {"uniform": "Равномерное", "exponential": "Экспоненциальное"}
 
 
-def bench(fn, a: list[int], keys: list[int]) -> float:
-    """Медиана времени одной серии поисков по REPEATS запускам, с прогревом."""
-    for k in keys:  # прогрев — не учитывается
-        fn(a, k)
-    times = []
+def bench(fn, a: list[int], keys: list[int]) -> tuple[float, list[float]]:
+    """Вернуть среднее число сравнений с прогрева и времена серий в мс."""
+    comparisons = statistics.mean(fn(a, k)[1] for k in keys)
+    times_ms = []
     for _ in range(REPEATS):
         t0 = time.perf_counter()
         for k in keys:
             fn(a, k)
-        times.append(time.perf_counter() - t0)
-    return statistics.median(times)
+        times_ms.append((time.perf_counter() - t0) * 1000)
+    return comparisons, times_ms
 
 
-def mean_comparisons(fn, a: list[int], keys: list[int]) -> float:
-    """Среднее число сравнений ключей на один поиск."""
-    return statistics.mean(fn(a, k)[1] for k in keys)
-
-
-def run_benchmarks(seed: int) -> None:
+def run_benchmarks(seed: int) -> dict:
+    """Собрать средние сравнения и медианное время для всех серий."""
     rng = random.Random(seed)
-    for distribution in ("uniform", "exponential"):
-        print(f"\nРаспределение: {distribution}")
+    results = {}
+    print(f"seed={seed}  queries={N_KEYS}  warmup=1  repeats={REPEATS}")
+    for distribution in DISTRIBUTIONS:
+        print(f"\ndistribution={distribution}")
         for n in SIZES:
             a = make_dataset(n, distribution, rng)
             present_keys = pick_keys(a, rng, N_KEYS, present=True)
             absent_keys = pick_keys(a, rng, N_KEYS, present=False)
-            for label, keys in (("есть", present_keys), ("нет", absent_keys)):
+            for key_type, keys in (("present", present_keys), ("absent", absent_keys)):
                 for name, fn in ALGORITHMS:
-                    if name == "linear" and n > 30_000:
-                        continue  # линейный поиск: большие n занимают минуты
-                    print(f"  n={n:>7}  ключ {label:<4}  {name:<13}"
-                          f"  сравнений={mean_comparisons(fn, a, keys):>10.1f}"
-                          f"  t={bench(fn, a, keys):.6f} c")
-    # TODO: построить графики «среднее число сравнений от n» и «время от n»
-    # TODO: (matplotlib, отдельно для каждого распределения) и включить в отчёт;
-    # TODO: объяснить, когда интерполяционный поиск превосходит бинарный
-    # TODO: и на каких данных он деградирует к O(n).
+                    comparisons, times_ms = bench(fn, a, keys)
+                    median_ms = statistics.median(times_ms)
+                    results[distribution, key_type, name, n] = comparisons, median_ms
+                    runs_ms = ", ".join(f"{value:.6f}" for value in times_ms)
+                    print(
+                        f"  n={n:>7}  key={key_type:<7}  {name:<13}"
+                        f"  comparisons={comparisons:>10.3f}"
+                        f"  median_ms={median_ms:.6f}  runs_ms=[{runs_ms}]"
+                    )
+    return results
+
+
+def plot_results(results: dict, variant: int) -> None:
+    """По одному рисунку на распределение, с осями log-log."""
+    from matplotlib import pyplot as plt
+
+    plot_dir = Path(__file__).resolve().with_name("plots")
+    plot_dir.mkdir(exist_ok=True)
+    styles = {
+        "linear": ("Линейный", "o"),
+        "binary": ("Бинарный", "s"),
+        "interpolation": ("Интерполяционный", "^"),
+    }
+    metrics = ("Среднее число сравнений на запрос", f"Медиана {N_KEYS} поисков, мс")
+    for distribution, title in DISTRIBUTIONS.items():
+        fig, axes = plt.subplots(
+            2, 2, figsize=(10, 7), sharex=True, sharey="row", layout="constrained"
+        )
+        fig.suptitle(f"{title} распределение · вариант {variant}")
+        axes[0, 0].set_title("Ключ присутствует")
+        axes[0, 1].set_title("Ключ отсутствует")
+        for row, metric in enumerate(metrics):
+            axes[row, 0].set_ylabel(metric)
+            for column, key_type in enumerate(("present", "absent")):
+                ax = axes[row, column]
+                for name, (label, marker) in styles.items():
+                    values = [results[distribution, key_type, name, n][row] for n in SIZES]
+                    ax.loglog(SIZES, values, marker=marker, label=label)
+                ax.grid(alpha=0.25)
+        for ax in axes[1]:
+            ax.set_xticks(SIZES, [f"{n:,}".replace(",", " ") for n in SIZES])
+            ax.set_xlabel("Размер массива n")
+        handles, labels = axes[0, 0].get_legend_handles_labels()
+        fig.legend(handles, labels, loc="outside lower center", ncols=3, frameon=False)
+        fig.savefig(plot_dir / f"lab06_variant{variant}_{distribution}.png", dpi=150)
+        plt.close(fig)
 
 
 def main() -> None:
@@ -221,7 +257,8 @@ def main() -> None:
     args = ap.parse_args()
     seed = 30 + args.variant
     self_check()
-    run_benchmarks(seed)
+    results = run_benchmarks(seed)
+    plot_results(results, args.variant)
 
 
 if __name__ == "__main__":
