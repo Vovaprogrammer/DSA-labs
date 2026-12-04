@@ -129,42 +129,57 @@ ALGORITHMS = [
 ]
 
 
-def self_check() -> None:
-    """Граничные случаи + сверка с эталоном (оператор in, list.index, bisect)."""
-    for name, fn in ALGORITHMS:
-        # Пустой массив: элемент не найден, сравнений нет.
-        assert fn([], 1) == (-1, 0), f"{name}: пустой массив"
-        # Один элемент: найден / не найден.
-        assert fn([7], 7)[0] == 0, f"{name}: один элемент, ключ найден"
-        assert fn([7], 3)[0] == -1, f"{name}: один элемент, ключ отсутствует"
-        # Первый, последний и отсутствующие ключи (внутри и вне диапазона).
-        a = [1, 3, 3, 5, 8, 13, 21]
-        assert fn(a, 1)[0] == 0, f"{name}: первый элемент"
-        assert fn(a, 21)[0] == len(a) - 1, f"{name}: последний элемент"
-        assert fn(a, 4)[0] == -1, f"{name}: отсутствующий ключ внутри диапазона"
-        assert fn(a, 100)[0] == -1, f"{name}: ключ вне диапазона"
+def expect(condition: bool, message: str) -> None:
+    """Сообщить об ошибке проверки, в том числе при запуске с -O."""
+    if not condition:
+        raise AssertionError(message)
 
-    # Сверка с эталоном стандартной библиотеки на случайных массивах.
+
+def check_against_reference(a: list[int], key: int) -> tuple[int, ...]:
+    """Сверить результаты поиска и вернуть счётчики сравнений."""
+    present = key in a
+    left = bisect.bisect_left(a, key)
+    expect(present == (left < len(a) and a[left] == key), f"in и bisect: {a=}, {key=}")
+    first = a.index(key) if present else -1
+    counts = []
+    for name, fn in ALGORITHMS:
+        index, count = fn(a, key)
+        case = f"{name}: {a=}, {key=}, {index=}, {count=}"
+        if present:
+            expect(0 <= index < len(a) and a[index] == key, case)
+        else:
+            expect(index == -1, case)
+        if name == "linear":
+            expect(index == first, case)
+            expect(count == (first + 1 if present else len(a)), case)
+        expect(count > 0 if a else count == 0, case)
+        counts.append(count)
+    return tuple(counts)
+
+
+def self_check() -> None:
+    """Проверить границы, точные счётчики и случайные случаи."""
+    # Счётчики в порядке ALGORITHMS: линейный, бинарный, интерполяционный.
+    boundary_cases = (
+        ([], 1, (0, 0, 0)),
+        ([7], 7, (1, 1, 2)),
+        ([7], 6, (1, 2, 1)),
+        ([7], 8, (1, 2, 2)),
+        ([-5, -2, 0, 4], -5, (1, 3, 3)),
+        ([-5, -2, 0, 4], 4, (4, 5, 3)),
+        ([1, 3, 3, 8], 3, (2, 1, 7)),
+        ([1, 3, 3, 8], 2, (4, 4, 5)),
+        ([4, 4, 4], 4, (1, 1, 2)),
+        ([4, 4, 4], 3, (3, 4, 1)),
+    )
+    for a, key, expected in boundary_cases:
+        counts = check_against_reference(a, key)
+        expect(counts == expected, f"Сравнения: {a=}, {key=}, {counts=}, {expected=}")
+
     rng = random.Random(0)
     for _ in range(300):
-        a = sorted(rng.randint(0, 60) for _ in range(rng.randint(1, 40)))
-        key = rng.randint(-5, 65)
-        # Эталон присутствия ключа — bisect_left (и, эквивалентно, оператор in).
-        j = bisect.bisect_left(a, key)
-        present = j < len(a) and a[j] == key
-        assert present == (key in a)
-        for name, fn in ALGORITHMS:
-            idx, cmp_count = fn(a, key)
-            assert cmp_count >= 1, f"{name}: счётчик сравнений не ведётся"
-            if present:
-                # При дубликатах бинарный/интерполяционный могут вернуть
-                # любое вхождение — проверяем значение по индексу.
-                assert idx != -1 and a[idx] == key, f"{name}: ключ не найден"
-            else:
-                assert idx == -1, f"{name}: найден отсутствующий ключ"
-        # Линейный поиск обязан возвращать первое вхождение — эталон list.index.
-        if present:
-            assert linear_search(a, key)[0] == a.index(key)
+        a = sorted(rng.randint(-30, 30) for _ in range(rng.randint(0, 40)))
+        check_against_reference(a, rng.randint(-35, 35))
     print("self_check: OK")
 
 
@@ -253,11 +268,15 @@ def plot_results(results: dict, variant: int) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--variant", type=int, required=True, help="номер варианта")
+    ap.add_argument("--variant", type=int, help="номер варианта для замеров")
+    ap.add_argument("--check-only", action="store_true", help="только самопроверка")
     args = ap.parse_args()
-    seed = 30 + args.variant
+    if args.variant is None and not args.check_only:
+        ap.error("для замеров нужен --variant")
     self_check()
-    results = run_benchmarks(seed)
+    if args.check_only:
+        return
+    results = run_benchmarks(30 + args.variant)
     plot_results(results, args.variant)
 
 
