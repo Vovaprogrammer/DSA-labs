@@ -196,11 +196,7 @@ def reference_occurrences(text: str, pattern: str) -> list[int]:
 
 
 def self_check() -> None:
-    """Граничные и типовые случаи + сверка всех алгоритмов с эталоном."""
-    # эталон сам по себе должен вести себя ожидаемо
-    assert reference_occurrences("aaaa", "aa") == [0, 1, 2]
-    assert reference_occurrences("abc", "abcd") == []
-
+    """Проверить индексы вхождений и точное число сравнений."""
     # префикс-функция: классические примеры (проверьте вручную на бумаге)
     assert prefix_function("abcabcd") == [0, 0, 0, 1, 2, 3, 0]
     assert prefix_function("aabaaab") == [0, 1, 0, 1, 2, 2, 3]
@@ -208,36 +204,38 @@ def self_check() -> None:
     # Коллизия из лекции: равные хеши, разные строки.
     assert rabin_karp_search("log csyfax end", "joaxiq") == ([], 1)
 
-    assert boyer_moore_search("in the log: login failed", "login") == ([12], 10)
-
     algorithms = [naive_search, kmp_search, rabin_karp_search, boyer_moore_search]
-    for search in algorithms:
-        name = search.__name__
-        occ, _ = search("aaaa", "aa")
-        assert occ == [0, 1, 2], f"{name}: перекрывающиеся вхождения теряются"
-        occ, _ = search("abc", "abc")
-        assert occ == [0], f"{name}: шаблон, равный тексту"
-        occ, _ = search("abc", "abcd")
-        assert occ == [], f"{name}: шаблон длиннее текста"
-        occ, _ = search("", "a")
-        assert occ == [], f"{name}: пустой текст"
-        occ, _ = search("abc", "")
-        assert occ == [], f"{name}: пустой шаблон (инвариант заготовки)"
+    cases = [
+        ("aaaa", "aa", [0, 1, 2], (6, 4, 6, 6)),
+        ("aabaabaaabaaab", "aabaaab", [3, 7], (29, 15, 14, 20)),
+        ("in the log: login failed", "login", [12], (27, 26, 5, 10)),
+        ("abc", "abc", [0], (3, 3, 3, 3)),
+        ("abc", "abcd", [], (0, 3, 0, 0)),
+        ("abc", "z", [], (3, 3, 0, 3)),
+        ("", "a", [], (0, 0, 0, 0)),
+        ("abc", "", [], (0, 0, 0, 0)),
+    ]
+    for text, pattern, expected, counts in cases:
+        assert reference_occurrences(text, pattern) == expected
+        for search, count in zip(algorithms, counts, strict=True):
+            result = search(text, pattern)
+            assert result == (expected, count), (
+                f"{search.__name__}: {text=}, {pattern=}, "
+                f"получено {result}, ожидалось {(expected, count)}"
+            )
 
-    # сверка с эталоном на случайных строках над малым алфавитом:
-    # короткий алфавит провоцирует и перекрытия, и коллизии хешей
+    # Сверка индексов с эталоном на случайных строках над малым алфавитом.
     rng = random.Random(0)
     for _ in range(300):
         text = "".join(rng.choice("ab") for _ in range(rng.randint(1, 60)))
         pattern = "".join(rng.choice("ab") for _ in range(rng.randint(1, 5)))
         expected = reference_occurrences(text, pattern)
         for search in algorithms:
-            occ, comparisons = search(text, pattern)
+            occ, _ = search(text, pattern)
             assert occ == expected, (
                 f"{search.__name__}: text={text!r}, pattern={pattern!r}, "
                 f"получено {occ}, ожидалось {expected}"
             )
-            assert comparisons >= 0
     print("self_check: OK")
 
 
