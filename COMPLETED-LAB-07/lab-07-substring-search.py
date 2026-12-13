@@ -105,17 +105,39 @@ def kmp_search(text: str, pattern: str) -> tuple[list[int], int]:
     return occurrences, comparisons
 
 
-def rabin_karp_search(text: str, pattern: str,
-                      base: int = 256, mod: int = 1_000_000_007) -> tuple[list[int], int]:
+def rabin_karp_search(
+    text: str, pattern: str, base: int = 256, mod: int = 1_000_000_007
+) -> tuple[list[int], int]:
     """Поиск Рабина–Карпа с полиномиальным хешем по модулю mod.
 
-    Хеш окна пересчитывается за O(1) при сдвиге на один символ.
-    При совпадении хешей ОБЯЗАТЕЛЬНА посимвольная проверка окна:
-    равенство хешей не гарантирует равенства строк (коллизии).
-    Ожидаемая сложность: TODO (средний и худший случаи).
+    Время O(n + m) при редких совпадениях хешей, до O(nm) в худшем случае.
+    Дополнительная память O(1) без учёта списка вхождений.
     """
-    # TODO: хеш шаблона и первого окна; скользящий пересчёт; проверка окна
-    raise NotImplementedError
+    n, m = len(text), len(pattern)
+    if m == 0 or m > n:
+        return [], 0
+
+    high = pow(base, m - 1, mod)
+    hp = ht = 0
+    for j in range(m):
+        hp = (hp * base + ord(pattern[j])) % mod
+        ht = (ht * base + ord(text[j])) % mod
+
+    occurrences = []
+    comparisons = 0
+    for s in range(n - m + 1):
+        if hp == ht:
+            for j in range(m):
+                comparisons += 1
+                if text[s + j] != pattern[j]:
+                    break
+            else:
+                occurrences.append(s)
+
+        if s < n - m:
+            ht = ((ht - ord(text[s]) * high) * base + ord(text[s + m])) % mod
+
+    return occurrences, comparisons
 
 
 def bad_char_table(pattern: str) -> dict[str, int]:
@@ -165,6 +187,9 @@ def self_check() -> None:
     # префикс-функция: классические примеры (проверьте вручную на бумаге)
     assert prefix_function("abcabcd") == [0, 0, 0, 1, 2, 3, 0]
     assert prefix_function("aabaaab") == [0, 1, 0, 1, 2, 2, 3]
+
+    # Коллизия из лекции: равные хеши, разные строки.
+    assert rabin_karp_search("log csyfax end", "joaxiq") == ([], 1)
 
     algorithms = [naive_search, kmp_search, rabin_karp_search, boyer_moore_search]
     for search in algorithms:
