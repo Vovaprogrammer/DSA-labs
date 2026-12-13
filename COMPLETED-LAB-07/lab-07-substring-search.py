@@ -7,6 +7,7 @@
 
 Запуск: python COMPLETED-LAB-07/lab-07-substring-search.py --variant 14
 """
+
 from __future__ import annotations
 
 import argparse
@@ -216,13 +217,16 @@ def self_check() -> None:
                 f"получено {result}, ожидалось {(expected, count)}"
             )
 
-    # Сверка индексов с эталоном на случайных строках над малым алфавитом.
+    # Сверка наивного поиска со str.find, остальных — с наивным поиском.
     rng = random.Random(0)
     for _ in range(300):
         text = "".join(rng.choice("ab") for _ in range(rng.randint(1, 60)))
         pattern = "".join(rng.choice("ab") for _ in range(rng.randint(1, 5)))
-        expected = reference_occurrences(text, pattern)
-        for search in algorithms:
+        expected, _ = naive_search(text, pattern)
+        assert expected == reference_occurrences(
+            text, pattern
+        ), f"naive_search: {text=}, {pattern=}, расхождение со str.find"
+        for search in algorithms[1:]:
             occ, _ = search(text, pattern)
             assert occ == expected, (
                 f"{search.__name__}: text={text!r}, pattern={pattern!r}, "
@@ -244,8 +248,21 @@ REPEATS = 5
 # небольшой лексикон для естественно-подобного текста (частоты символов
 # и длины слов ближе к обычному тексту, чем равномерный случайный шум)
 LEXICON = [
-    "data", "search", "pattern", "index", "hash", "log", "event", "system",
-    "error", "server", "signal", "buffer", "stream", "packet", "record",
+    "data",
+    "search",
+    "pattern",
+    "index",
+    "hash",
+    "log",
+    "event",
+    "system",
+    "error",
+    "server",
+    "signal",
+    "buffer",
+    "stream",
+    "packet",
+    "record",
 ]
 
 
@@ -307,6 +324,7 @@ def bench(search, text: str, pattern: str) -> tuple[list[int], int, list[float]]
 
 
 def run_benchmarks(seed: int) -> None:
+    """Вывести сравнения и время поиска для всех входов варианта."""
     algorithms = [
         ("naive", naive_search),
         ("kmp", kmp_search),
@@ -326,6 +344,7 @@ def run_benchmarks(seed: int) -> None:
 
 
 def main() -> None:
+    """Прочитать вариант, выполнить самопроверку и запустить замеры."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--variant", type=int, required=True, help="номер варианта")
     args = ap.parse_args()
