@@ -55,23 +55,54 @@ def naive_search(text: str, pattern: str) -> tuple[list[int], int]:
 
 
 def prefix_function(pattern: str) -> list[int]:
-    """Префикс-функция шаблона: pi[i] — длина наибольшего собственного
-    префикса подстроки pattern[:i+1], совпадающего с её суффиксом.
+    """Построить префикс-функцию шаблона за O(m) времени и памяти.
 
-    Ожидаемая сложность построения: TODO (обосновать в отчёте).
+    pi[i] — длина наибольшего собственного префикса строки
+    pattern[:i + 1], совпадающего с её суффиксом.
     """
-    # TODO: реализовать за линейное время (переходы по pi при несовпадении)
-    raise NotImplementedError
+    m = len(pattern)
+    pi = [0] * m
+    k = 0
+    for i in range(1, m):
+        while True:
+            if pattern[i] == pattern[k]:
+                k += 1
+                break
+            if k == 0:
+                break
+            k = pi[k - 1]
+        pi[i] = k
+    return pi
 
 
 def kmp_search(text: str, pattern: str) -> tuple[list[int], int]:
-    """Поиск Кнута–Морриса–Пратта. Ожидаемая сложность: TODO.
+    """Найти все вхождения алгоритмом Кнута–Морриса–Пратта.
 
-    После найденного вхождения продолжайте по префикс-функции —
-    перекрывающиеся вхождения не должны теряться.
+    Время O(n + m), дополнительная память O(m) без списка вхождений.
+    Счётчик учитывает сравнения символов текста и шаблона при поиске.
     """
-    # TODO: использовать prefix_function; считать сравнения символов
-    raise NotImplementedError
+    m = len(pattern)
+    if m == 0:
+        return [], 0
+
+    pi = prefix_function(pattern)
+    occurrences = []
+    comparisons = 0
+    k = 0
+    for i, char in enumerate(text):
+        while True:
+            comparisons += 1
+            if char == pattern[k]:
+                k += 1
+                break
+            if k == 0:
+                break
+            k = pi[k - 1]
+        if k == m:
+            occurrences.append(i - m + 1)
+            k = pi[m - 1]
+
+    return occurrences, comparisons
 
 
 def rabin_karp_search(text: str, pattern: str,
