@@ -141,23 +141,40 @@ def rabin_karp_search(
 
 
 def bad_char_table(pattern: str) -> dict[str, int]:
-    """Таблица плохого символа: для каждого символа шаблона — индекс его
-    последнего вхождения в pattern. Используется Бойером–Муром для сдвига.
-    """
-    # TODO: один проход по шаблону
-    raise NotImplementedError
+    """Вернуть индекс последнего вхождения каждого символа шаблона."""
+    return {char: i for i, char in enumerate(pattern)}
 
 
 def boyer_moore_search(text: str, pattern: str) -> tuple[list[int], int]:
-    """Поиск Бойера–Мура: сравнение с конца шаблона, сдвиг по эвристике
-    плохого символа (сдвиг всегда не меньше 1).
+    """Найти все вхождения по эвристике плохого символа.
 
-    Эвристика хорошего суффикса — дополнительное требование уровня «10»
-    рубрики; добавьте её отдельной таблицей и берите максимум сдвигов.
-    Ожидаемая сложность: TODO (средний и худший случаи).
+    Построение таблицы занимает O(m), худшее время поиска O(nm).
+    Дополнительная память O(m) без учёта списка вхождений.
     """
-    # TODO: использовать bad_char_table; считать сравнения символов
-    raise NotImplementedError
+    n, m = len(text), len(pattern)
+    if m == 0 or m > n:
+        return [], 0
+
+    last = bad_char_table(pattern)
+    occurrences = []
+    comparisons = 0
+    s = 0
+    while s <= n - m:
+        j = m - 1
+        while j >= 0:
+            comparisons += 1
+            if text[s + j] != pattern[j]:
+                break
+            j -= 1
+
+        if j < 0:
+            occurrences.append(s)
+            s += 1
+        else:
+            c = text[s + j]
+            s += max(1, j - last.get(c, -1))
+
+    return occurrences, comparisons
 
 
 # ---------------------------------------------------------------------------
@@ -190,6 +207,8 @@ def self_check() -> None:
 
     # Коллизия из лекции: равные хеши, разные строки.
     assert rabin_karp_search("log csyfax end", "joaxiq") == ([], 1)
+
+    assert boyer_moore_search("in the log: login failed", "login") == ([12], 10)
 
     algorithms = [naive_search, kmp_search, rabin_karp_search, boyer_moore_search]
     for search in algorithms:
