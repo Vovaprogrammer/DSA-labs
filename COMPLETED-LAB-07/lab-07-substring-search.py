@@ -30,13 +30,28 @@ import time
 
 
 def naive_search(text: str, pattern: str) -> tuple[list[int], int]:
-    """Наивный поиск со сдвигом на одну позицию. Ожидаемая сложность: TODO.
+    """Вернуть все индексы вхождений и число сравнений символов.
 
-    Эталон для сверки остальных алгоритмов: прост настолько, что в его
-    корректности легко убедиться. Считайте каждое сравнение символов.
+    При 1 <= m <= n худшее время O((n - m + 1) * m).
+    Дополнительная память O(1) без учёта списка вхождений.
     """
-    # TODO: двойной цикл; прерывать внутренний цикл при первом несовпадении
-    raise NotImplementedError
+    n, m = len(text), len(pattern)
+    if m == 0:
+        return [], 0
+
+    occurrences = []
+    comparisons = 0
+    for s in range(n - m + 1):
+        j = 0
+        while j < m:
+            comparisons += 1
+            if text[s + j] != pattern[j]:
+                break
+            j += 1
+        if j == m:
+            occurrences.append(s)
+
+    return occurrences, comparisons
 
 
 def prefix_function(pattern: str) -> list[int]:
