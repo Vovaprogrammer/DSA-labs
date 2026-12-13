@@ -246,6 +246,7 @@ def self_check() -> None:
 
 TEXT_SIZE = 100_000
 PATTERN_LENGTHS = [4, 16, 64]
+PATTERN_COPIES = 5
 REPEATS = 5
 
 # небольшой лексикон для естественно-подобного текста (частоты символов
@@ -257,7 +258,7 @@ LEXICON = [
 
 
 def make_small_alphabet_text(rng: random.Random, length: int) -> str:
-    """Текст над малым алфавитом {a, b} — худший режим для наивного поиска."""
+    """Текст из равновероятных символов a и b."""
     return "".join(rng.choice("ab") for _ in range(length))
 
 
@@ -272,13 +273,34 @@ def make_natural_text(rng: random.Random, length: int) -> str:
     return " ".join(words)[:length]
 
 
-def plant_pattern(rng: random.Random, text: str, pattern: str, count: int) -> str:
-    """Вставить count гарантированных вхождений шаблона в копию текста."""
+def plant_pattern(
+    rng: random.Random, text: str, pattern: str, start: int, count: int
+) -> str:
+    """Добавить count копий шаблона, сохранив вхождение в позиции start."""
+    m = len(pattern)
+    slots = range(start % m, len(text) - m + 1, m)
+    candidates = [pos for pos in slots if pos != start]
     chars = list(text)
-    for _ in range(count):
-        pos = rng.randrange(0, len(chars) - len(pattern) + 1)
-        chars[pos:pos + len(pattern)] = pattern
+    for pos in rng.sample(candidates, count):
+        chars[pos : pos + m] = pattern
     return "".join(chars)
+
+
+def make_search_cases(seed: int) -> list[tuple[str, str, str]]:
+    """Подготовить пары текста и шаблона для всех алгоритмов."""
+    rng = random.Random(seed)
+    texts = {
+        "малый алфавит (ab)": make_small_alphabet_text(rng, TEXT_SIZE),
+        "естественно-подобный": make_natural_text(rng, TEXT_SIZE),
+    }
+    cases = []
+    for text_name, text in texts.items():
+        for m in PATTERN_LENGTHS:
+            start = rng.randrange(len(text) - m + 1)
+            pattern = text[start : start + m]
+            sample = plant_pattern(rng, text, pattern, start, PATTERN_COPIES)
+            cases.append((text_name, sample, pattern))
+    return cases
 
 
 def bench(search, text: str, pattern: str) -> float:
@@ -293,30 +315,19 @@ def bench(search, text: str, pattern: str) -> float:
 
 
 def run_benchmarks(seed: int) -> None:
-    rng = random.Random(seed)
-    texts = {
-        "малый алфавит (ab)": make_small_alphabet_text(rng, TEXT_SIZE),
-        "естественно-подобный": make_natural_text(rng, TEXT_SIZE),
-    }
     algorithms = [
         ("наивный", naive_search),
         ("КМП", kmp_search),
         ("Рабин–Карп", rabin_karp_search),
         ("Бойер–Мур", boyer_moore_search),
     ]
-    for text_name, text in texts.items():
-        for m in PATTERN_LENGTHS:
-            # шаблон берём из самого текста (вхождение гарантировано)
-            # и дополнительно вставляем ещё несколько копий
-            start = rng.randrange(0, len(text) - m + 1)
-            pattern = text[start:start + m]
-            sample = plant_pattern(rng, text, pattern, 5)
-            print(f"\nТекст: {text_name}, |T| = {len(sample)}, |P| = {m}")
-            for name, search in algorithms:
-                occurrences, comparisons = search(sample, pattern)
-                t = bench(search, sample, pattern)
-                print(f"  {name:<12} вхождений = {len(occurrences):>5}  "
-                      f"сравнений = {comparisons:>10}  t = {t:.6f} c")
+    for text_name, text, pattern in make_search_cases(seed):
+        print(f"\nТекст: {text_name}, |T| = {len(text)}, |P| = {len(pattern)}")
+        for name, search in algorithms:
+            occurrences, comparisons = search(text, pattern)
+            t = bench(search, text, pattern)
+            print(f"  {name:<12} вхождений = {len(occurrences):>5}  "
+                  f"сравнений = {comparisons:>10}  t = {t:.6f} c")
     # TODO: свести результаты в таблицы/графики (сравнения и время
     #       в зависимости от длины шаблона и типа текста);
     # TODO: сопоставить наблюдения с теоретическими оценками и написать
@@ -329,7 +340,6 @@ def main() -> None:
     ap.add_argument("--variant", type=int, required=True, help="номер варианта")
     args = ap.parse_args()
     seed = 30 + args.variant
-    random.seed(seed)
     self_check()
     run_benchmarks(seed)
 
