@@ -1,24 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ЛР 7. Сравнительный анализ КМП, Рабина–Карпа и Бойера–Мура — стартовая заготовка.
+"""ЛР 7. Сравнительный анализ КМП, Рабина–Карпа и Бойера–Мура.
 
-Заготовка — это каркас, а не решение: заполните все TODO самостоятельно
-в соответствии с КИМ-07 и правилами использования генеративного ИИ
-(docs/ai-verification.md).
+Каждый поиск возвращает все индексы вхождений, включая перекрывающиеся,
+и число сравнений символов. Для пустого шаблона результат ([], 0).
 
-Соглашения:
-- каждая функция поиска возвращает пару (occurrences, comparisons):
-  список ВСЕХ индексов вхождений шаблона (включая перекрывающиеся,
-  по возрастанию) и число выполненных сравнений символов;
-- пустой шаблон считаем не встречающимся: возвращаем ([], 0);
-- таблицу плохого символа стройте словарём {символ: индекс}, а не списком
-  на 256 позиций — тексты могут содержать произвольные символы Юникода.
-
-Запуск: python lab07-substring-search-starter.py --variant N
+Запуск: python COMPLETED-LAB-07/lab-07-substring-search.py --variant 14
 """
 from __future__ import annotations
 
 import argparse
+import platform
 import random
 import statistics
 import time
@@ -290,8 +282,8 @@ def make_search_cases(seed: int) -> list[tuple[str, str, str]]:
     """Подготовить пары текста и шаблона для всех алгоритмов."""
     rng = random.Random(seed)
     texts = {
-        "малый алфавит (ab)": make_small_alphabet_text(rng, TEXT_SIZE),
-        "естественно-подобный": make_natural_text(rng, TEXT_SIZE),
+        "small_alphabet": make_small_alphabet_text(rng, TEXT_SIZE),
+        "natural": make_natural_text(rng, TEXT_SIZE),
     }
     cases = []
     for text_name, text in texts.items():
@@ -303,36 +295,34 @@ def make_search_cases(seed: int) -> list[tuple[str, str, str]]:
     return cases
 
 
-def bench(search, text: str, pattern: str) -> float:
-    """Медиана времени выполнения search(text, pattern) по REPEATS запускам."""
-    search(text, pattern)  # прогрев — не учитывается
-    times = []
+def bench(search, text: str, pattern: str) -> tuple[list[int], int, list[float]]:
+    """Результат прогрева и время каждого зачётного запуска в миллисекундах."""
+    occurrences, comparisons = search(text, pattern)
+    times_ms = []
     for _ in range(REPEATS):
         t0 = time.perf_counter()
         search(text, pattern)
-        times.append(time.perf_counter() - t0)
-    return statistics.median(times)
+        times_ms.append((time.perf_counter() - t0) * 1000)
+    return occurrences, comparisons, times_ms
 
 
 def run_benchmarks(seed: int) -> None:
     algorithms = [
-        ("наивный", naive_search),
-        ("КМП", kmp_search),
-        ("Рабин–Карп", rabin_karp_search),
-        ("Бойер–Мур", boyer_moore_search),
+        ("naive", naive_search),
+        ("kmp", kmp_search),
+        ("rabin_karp", rabin_karp_search),
+        ("boyer_moore", boyer_moore_search),
     ]
     for text_name, text, pattern in make_search_cases(seed):
-        print(f"\nТекст: {text_name}, |T| = {len(text)}, |P| = {len(pattern)}")
+        print(f"\ntext={text_name}  n={len(text)}  m={len(pattern)}")
         for name, search in algorithms:
-            occurrences, comparisons = search(text, pattern)
-            t = bench(search, text, pattern)
-            print(f"  {name:<12} вхождений = {len(occurrences):>5}  "
-                  f"сравнений = {comparisons:>10}  t = {t:.6f} c")
-    # TODO: свести результаты в таблицы/графики (сравнения и время
-    #       в зависимости от длины шаблона и типа текста);
-    # TODO: сопоставить наблюдения с теоретическими оценками и написать
-    #       отчёт о применимости: когда выбирать КМП, Рабина–Карпа,
-    #       Бойера–Мура (размер алфавита, длина шаблона, характер текста).
+            occurrences, comparisons, times_ms = bench(search, text, pattern)
+            median_ms = statistics.median(times_ms)
+            runs_ms = ", ".join(f"{value:.6f}" for value in times_ms)
+            print(
+                f"  {name:<12} hits={len(occurrences):>5}  comparisons={comparisons:>7}"
+                f"  median_ms={median_ms:.6f}  runs_ms=[{runs_ms}]"
+            )
 
 
 def main() -> None:
@@ -341,6 +331,10 @@ def main() -> None:
     args = ap.parse_args()
     seed = 30 + args.variant
     self_check()
+    print(
+        f"variant={args.variant}  seed={seed}  python={platform.python_version()}"
+        f"  warmup=1  repeats={REPEATS}"
+    )
     run_benchmarks(seed)
 
 
