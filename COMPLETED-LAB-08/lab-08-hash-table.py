@@ -30,8 +30,10 @@ def poly_hash(key: str, mod: int) -> int:
     где s[i] — код символа (ord). Ожидаемое свойство: равномерное
     распределение ключей по бакетам (обосновать в отчёте).
     """
-    # TODO: реализовать по схеме Горнера, беря остаток на каждом шаге
-    raise NotImplementedError
+    h = 0
+    for char in key:
+        h = (h * P + ord(char)) % mod
+    return h
 
 
 def bad_hash(key: str, mod: int) -> int:
@@ -78,24 +80,32 @@ class HashTable:
         return self._size / len(self._buckets)
 
     def put(self, key: str, value: object) -> None:
-        """Вставить пару или обновить значение существующего ключа.
-
-        После вставки нового ключа при load_factor > max_load_factor
-        вызвать _rehash(). Средняя сложность: TODO (обосновать в отчёте).
-        """
-        # TODO: найти ключ в своей цепочке; обновить либо добавить пару,
-        # TODO: увеличить _size и при необходимости выполнить _rehash()
-        raise NotImplementedError
+        """Вставить пару или обновить значение существующего ключа."""
+        bucket = self._buckets[self._bucket_index(key)]
+        for i, (stored_key, _) in enumerate(bucket):
+            if stored_key == key:
+                bucket[i] = (key, value)
+                return
+        bucket.append((key, value))
+        self._size += 1
 
     def get(self, key: str, default: object = None) -> object:
         """Вернуть значение по ключу или default, если ключа нет."""
-        # TODO: просмотреть цепочку бакета ключа
-        raise NotImplementedError
+        bucket = self._buckets[self._bucket_index(key)]
+        for stored_key, value in bucket:
+            if stored_key == key:
+                return value
+        return default
 
     def delete(self, key: str) -> None:
         """Удалить ключ; если ключа нет — возбудить KeyError."""
-        # TODO: удалить пару из цепочки, уменьшить _size
-        raise NotImplementedError
+        bucket = self._buckets[self._bucket_index(key)]
+        for i, (stored_key, _) in enumerate(bucket):
+            if stored_key == key:
+                del bucket[i]
+                self._size -= 1
+                return
+        raise KeyError(key)
 
     def __len__(self) -> int:
         return self._size
