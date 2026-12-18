@@ -88,6 +88,8 @@ class HashTable:
                 return
         bucket.append((key, value))
         self._size += 1
+        if self.load_factor > self._max_load_factor:
+            self._rehash()
 
     def get(self, key: str, default: object = None) -> object:
         """Вернуть значение по ключу или default, если ключа нет."""
@@ -112,8 +114,13 @@ class HashTable:
 
     def _rehash(self) -> None:
         """Удвоить число бакетов и заново распределить все пары."""
-        # TODO: создать новые бакеты и переложить пары по новым индексам
-        raise NotImplementedError
+        new_capacity = 2 * len(self._buckets)
+        new_buckets = [[] for _ in range(new_capacity)]
+        for bucket in self._buckets:
+            for key, value in bucket:
+                index = self._hash_fn(key, new_capacity)
+                new_buckets[index].append((key, value))
+        self._buckets = new_buckets
 
     def chain_lengths(self) -> list[int]:
         """Длины всех цепочек — сырьё для гистограммы."""
