@@ -6,11 +6,12 @@
 в соответствии с КИМ-08 и правилами использования генеративного ИИ
 (docs/ai-verification.md).
 
-Запуск: python lab08-hash-table-starter.py --variant N
+Запуск: python COMPLETED-LAB-08/lab-08-hash-table.py --variant 14
 """
 from __future__ import annotations
 
 import argparse
+import platform
 import random
 import statistics
 import string
@@ -248,62 +249,120 @@ def chain_length_experiment(seed: int, n_keys: int = 2000, capacity: int = 512) 
 ALPHAS = [0.1, 0.25, 0.5, 0.75, 1.0, 2.0]
 CAPACITY = 4096  # фиксированная ёмкость: α регулируется числом ключей
 N_PROBES = 1000  # число операций get в одном замере
+PUT_BATCH_SIZE = 100  # 10 серий вставок с восстановлением начального α
+PUT_BATCHES = N_PROBES // PUT_BATCH_SIZE
 REPEATS = 5
 
 
-def bench(fn) -> float:
-    """Медиана времени выполнения fn() по REPEATS запускам, с прогревом."""
-    fn()  # прогрев — не учитывается
+def bench(setup, operation, batch_size: int, batches: int = 1) -> list[float]:
+    """Время в мкс/операцию для каждого повтора; подготовка вне таймера."""
     times = []
-    for _ in range(REPEATS):
-        t0 = time.perf_counter()
-        fn()
-        times.append(time.perf_counter() - t0)
-    return statistics.median(times)
+    for repeat in range(REPEATS + 1):
+        elapsed = 0.0
+        for _ in range(batches):
+            mapping = setup()
+            t0 = time.perf_counter()
+            operation(mapping)
+            elapsed += time.perf_counter() - t0
+        if repeat > 0:
+            times.append(elapsed * 1e6 / (batch_size * batches))
+    return times
 
 
-def run_benchmarks(seed: int) -> None:
-    """Среднее время get при разных α + сравнение со встроенным dict."""
+def run_benchmarks(seed: int) -> dict:
+    """Среднее время get и вставки новых ключей при разных α."""
     rng = random.Random(seed)
-    print("\nсреднее время get, мкс/операция:")
-    for alpha in ALPHAS:
-        n = int(CAPACITY * alpha)
-        keys = random_keys(rng, n)
-        table = HashTable(capacity=CAPACITY, max_load_factor=float("inf"))
-        etalon = {}
-        for key in keys:
-            table.put(key, 0)
-            etalon[key] = 0
+    results = {}
+    print(f"variant={seed - 30}  seed={seed}  python={platform.python_version()}")
+    print(f"cpu={platform.processor()}")
+    print(f"capacity={CAPACITY}  warmup=1  repeats={REPEATS}  get_ops={N_PROBES}"
+          f"  put_batches={PUT_BATCHES}  put_batch_size={PUT_BATCH_SIZE}")
+    for target_alpha in ALPHAS:
+        n = int(CAPACITY * target_alpha)
+        alpha = n / CAPACITY
+        all_keys = random_keys(rng, n + PUT_BATCH_SIZE)
+        keys, new_keys = all_keys[:n], all_keys[n:]
         probes = [rng.choice(keys) for _ in range(N_PROBES)]
 
-        def probe_table() -> None:
-            for key in probes:
-                table.get(key)
+        def make_table() -> HashTable:
+            table = HashTable(capacity=CAPACITY, max_load_factor=float("inf"))
+            for key in keys:
+                table.put(key, 0)
+            return table
 
-        def probe_dict() -> None:
-            for key in probes:
-                etalon.get(key)
+        def make_dict() -> dict:
+            return dict.fromkeys(keys, 0)
 
-        t_table = bench(probe_table) / N_PROBES * 1e6
-        t_dict = bench(probe_dict) / N_PROBES * 1e6
-        print(f"  α={alpha:>4}  HashTable={t_table:8.3f}  dict={t_dict:8.3f}")
-    # TODO: аналогично замерить put; построить график «время от α»;
-    # TODO: в отчёте объяснить рост времени с α и разрыв с dict
-    #       (реализация на C, открытая адресация, кэширование хешей).
+        def get_batch(mapping) -> None:
+            for key in probes:
+                mapping.get(key)
+
+        def put_table(table: HashTable) -> None:
+            for key in new_keys:
+                table.put(key, 1)
+
+        def put_dict(etalon: dict) -> None:
+            for key in new_keys:
+                etalon[key] = 1
+
+        print(f"\nalpha={alpha:.4f}  n={n}")
+        for name, setup, put in (
+            ("HashTable", make_table, put_table),
+            ("dict", make_dict, put_dict),
+        ):
+            for operation, fn, batch_size, batches in (
+                ("get", get_batch, N_PROBES, 1),
+                ("put", put, PUT_BATCH_SIZE, PUT_BATCHES),
+            ):
+                times = bench(setup, fn, batch_size, batches)
+                median_us = statistics.median(times)
+                results[operation, name, alpha] = median_us
+                runs = ", ".join(f"{value:.6f}" for value in times)
+                print(f"  {operation:<3} {name:<9} median_us={median_us:.6f}"
+                      f"  runs_us=[{runs}]")
+    return results
+
+
+def plot_benchmark_results(results: dict, variant: int) -> None:
+    """Графики времени get и put в зависимости от начального α."""
+    from matplotlib import pyplot as plt
+
+    alphas = [int(CAPACITY * alpha) / CAPACITY for alpha in ALPHAS]
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4.5), sharey=True, layout="constrained")
+    fig.suptitle(f"Среднее время операций · вариант {variant}")
+    for ax, operation in zip(axes, ("get", "put")):
+        for name, marker in (("HashTable", "o"), ("dict", "s")):
+            times = [results[operation, name, alpha] for alpha in alphas]
+            ax.plot(alphas, times, marker=marker, label=name)
+        ax.set_title(operation)
+        ax.set_xlabel("Начальный коэффициент загрузки α")
+        ax.set_xticks(alphas, [str(alpha) for alpha in ALPHAS])
+        ax.grid(alpha=0.25)
+        ax.legend()
+    axes[0].set_ylim(bottom=0)
+    axes[0].set_ylabel("Медиана времени, мкс/операция")
+
+    plot_dir = Path(__file__).resolve().with_name("plots")
+    plot_dir.mkdir(exist_ok=True)
+    fig.savefig(plot_dir / f"lab08_variant{variant}_benchmark.png", dpi=150)
+    plt.close(fig)
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--variant", type=int, required=True, help="номер варианта")
-    ap.add_argument("--chains-only", action="store_true", help="только гистограммы цепочек")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--chains-only", action="store_true", help="только гистограммы цепочек")
+    mode.add_argument("--benchmark-only", action="store_true", help="только замеры времени")
     args = ap.parse_args()
     seed = 30 + args.variant
     random.seed(seed)
     self_check()
-    chain_length_experiment(seed)
-    if args.chains_only:
-        return
-    run_benchmarks(seed)
+    if not args.benchmark_only:
+        chain_length_experiment(seed)
+    if not args.chains_only:
+        results = run_benchmarks(seed)
+        plot_benchmark_results(results, args.variant)
 
 
 if __name__ == "__main__":
