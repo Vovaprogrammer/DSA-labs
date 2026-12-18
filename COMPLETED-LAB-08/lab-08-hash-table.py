@@ -4,6 +4,7 @@
 
 Запуск: python COMPLETED-LAB-08/lab-08-hash-table.py --variant 14
 """
+
 from __future__ import annotations
 
 import argparse
@@ -59,8 +60,12 @@ class HashTable:
 
     INITIAL_CAPACITY = 8
 
-    def __init__(self, capacity: int = INITIAL_CAPACITY, hash_fn=poly_hash,
-                 max_load_factor: float = 0.75) -> None:
+    def __init__(
+        self,
+        capacity: int = INITIAL_CAPACITY,
+        hash_fn=poly_hash,
+        max_load_factor: float = 0.75,
+    ) -> None:
         self._buckets: list[list[tuple[str, object]]] = [[] for _ in range(capacity)]
         self._size = 0
         self._hash_fn = hash_fn
@@ -142,12 +147,16 @@ def check_invariants(table: HashTable) -> None:
     seen: set[str] = set()
     for i, bucket in enumerate(table._buckets):
         for key, _value in bucket:
-            expect(table._hash_fn(key, n_buckets) == i,
-                   f"ключ {key!r} лежит не в своём бакете")
+            expect(
+                table._hash_fn(key, n_buckets) == i,
+                f"ключ {key!r} лежит не в своём бакете",
+            )
             expect(key not in seen, f"ключ {key!r} встречается дважды")
             seen.add(key)
-    expect(sum(len(bucket) for bucket in table._buckets) == len(table),
-           "сумма длин цепочек не равна размеру таблицы")
+    expect(
+        sum(len(bucket) for bucket in table._buckets) == len(table),
+        "сумма длин цепочек не равна размеру таблицы",
+    )
 
 
 def random_keys(rng: random.Random, n: int, length: int = 8) -> list[str]:
@@ -166,26 +175,32 @@ def check_against_reference(table: HashTable, etalon: dict, keys: list[str]) -> 
     """Сверить размер, значения всех тестовых ключей и инварианты."""
     check_invariants(table)
     expect(len(table) == len(etalon), "размеры HashTable и dict различаются")
-    expect(table.load_factor == len(etalon) / len(table._buckets),
-           "неверный коэффициент загрузки")
+    expect(
+        table.load_factor == len(etalon) / len(table._buckets),
+        "неверный коэффициент загрузки",
+    )
     expect(table.load_factor <= table._max_load_factor, "пропущен rehash")
     missing = object()
     for key in keys:
-        expect(table.get(key, missing) == etalon.get(key, missing),
-               f"get: расхождение с dict для ключа {key!r}")
+        expect(
+            table.get(key, missing) == etalon.get(key, missing),
+            f"get: расхождение с dict для ключа {key!r}",
+        )
 
 
 def delete_against_reference(table: HashTable, etalon: dict, key: str) -> None:
     """Сверить удаление пары и KeyError при отсутствующем ключе."""
     try:
         del etalon[key]
-    except KeyError:
+    except KeyError as reference_error:
         try:
             table.delete(key)
         except KeyError as error:
             expect(error.args == (key,), "KeyError содержит неверный ключ")
         else:
-            raise AssertionError(f"delete({key!r}): ожидался KeyError")
+            raise AssertionError(
+                f"delete({key!r}): ожидался KeyError"
+            ) from reference_error
     else:
         table.delete(key)
 
@@ -194,10 +209,13 @@ def self_check(seed: int) -> None:
     """Граничные и типовые случаи + сверка поведения с эталоном dict."""
     # Схема Горнера сверяется с прямым вычислением полинома.
     for key in ("", "log", "gol", "hash", "ключ"):
-        polynomial = sum(ord(char) * P ** (len(key) - 1 - i)
-                         for i, char in enumerate(key))
+        polynomial = sum(
+            ord(char) * P ** (len(key) - 1 - i) for i, char in enumerate(key)
+        )
         for mod in (8, 16, 17):
-            expect(poly_hash(key, mod) == polynomial % mod, f"poly_hash: {key=}, {mod=}")
+            expect(
+                poly_hash(key, mod) == polynomial % mod, f"poly_hash: {key=}, {mod=}"
+            )
 
     # Пустая таблица, пустой ключ, None, коллизии и обновление при α = 0.75.
     keys = ["", "log", "gol", "l", "hash", "a"]
@@ -281,8 +299,10 @@ def chain_length_experiment(seed: int, n_keys: int = 2000, capacity: int = 512) 
             table.put(key, 0)
         check_invariants(table)
         lengths = table.chain_lengths()
-        print(f"{fn.__name__}: max цепочка = {max(lengths)}, "
-              f"пустых бакетов = {lengths.count(0)} из {capacity}")
+        print(
+            f"{fn.__name__}: max цепочка = {max(lengths)}, "
+            f"пустых бакетов = {lengths.count(0)} из {capacity}"
+        )
 
         bins = [k - 0.5 for k in range(max(lengths) + 2)]
         ax.hist(lengths, bins=bins, edgecolor="white", log=True)
@@ -332,8 +352,10 @@ def run_benchmarks(seed: int) -> dict:
     results = {}
     print(f"variant={seed - 30}  seed={seed}  python={platform.python_version()}")
     print(f"cpu={platform.processor()}")
-    print(f"capacity={CAPACITY}  warmup=1  repeats={REPEATS}  get_ops={N_PROBES}"
-          f"  put_batches={PUT_BATCHES}  put_batch_size={PUT_BATCH_SIZE}")
+    print(
+        f"capacity={CAPACITY}  warmup=1  repeats={REPEATS}  get_ops={N_PROBES}"
+        f"  put_batches={PUT_BATCHES}  put_batch_size={PUT_BATCH_SIZE}"
+    )
     for target_alpha in ALPHAS:
         n = int(CAPACITY * target_alpha)
         alpha = n / CAPACITY
@@ -375,8 +397,10 @@ def run_benchmarks(seed: int) -> dict:
                 median_us = statistics.median(times)
                 results[operation, name, alpha] = median_us
                 runs = ", ".join(f"{value:.6f}" for value in times)
-                print(f"  {operation:<3} {name:<9} median_us={median_us:.6f}"
-                      f"  runs_us=[{runs}]")
+                print(
+                    f"  {operation:<3} {name:<9} median_us={median_us:.6f}"
+                    f"  runs_us=[{runs}]"
+                )
     return results
 
 
@@ -406,12 +430,17 @@ def plot_benchmark_results(results: dict, variant: int) -> None:
 
 
 def main() -> None:
+    """Прочитать вариант и запустить выбранный эксперимент."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--variant", type=int, required=True, help="номер варианта")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--check-only", action="store_true", help="только самопроверка")
-    mode.add_argument("--chains-only", action="store_true", help="только гистограммы цепочек")
-    mode.add_argument("--benchmark-only", action="store_true", help="только замеры времени")
+    mode.add_argument(
+        "--chains-only", action="store_true", help="только гистограммы цепочек"
+    )
+    mode.add_argument(
+        "--benchmark-only", action="store_true", help="только замеры времени"
+    )
     args = ap.parse_args()
     seed = 30 + args.variant
     self_check(seed)
