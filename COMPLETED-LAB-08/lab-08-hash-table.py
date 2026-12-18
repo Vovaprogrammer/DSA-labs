@@ -15,6 +15,7 @@ import random
 import statistics
 import string
 import time
+from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # 1. Хеш-функции для строковых ключей
@@ -148,10 +149,14 @@ def check_invariants(table: HashTable) -> None:
 
 def random_keys(rng: random.Random, n: int, length: int = 8) -> list[str]:
     """n различных случайных строковых ключей фиксированной длины."""
-    keys: set[str] = set()
+    keys = []
+    seen = set()
     while len(keys) < n:
-        keys.add("".join(rng.choice(string.ascii_lowercase) for _ in range(length)))
-    return list(keys)
+        key = "".join(rng.choice(string.ascii_lowercase) for _ in range(length))
+        if key not in seen:
+            seen.add(key)
+            keys.append(key)
+    return keys
 
 
 def self_check() -> None:
@@ -204,19 +209,36 @@ def self_check() -> None:
 
 def chain_length_experiment(seed: int, n_keys: int = 2000, capacity: int = 512) -> None:
     """Распределение длин цепочек: poly_hash против bad_hash на одном наборе ключей."""
+    from matplotlib import pyplot as plt
+
     rng = random.Random(seed)
     keys = random_keys(rng, n_keys)
-    for name, fn in [("poly_hash", poly_hash), ("bad_hash", bad_hash)]:
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.5), sharey=True, layout="constrained")
+    fig.suptitle(f"Длины цепочек · вариант {seed - 30} · n={n_keys}, m={capacity}")
+
+    for ax, fn in zip(axes, (poly_hash, bad_hash)):
         # ёмкость фиксирована (rehash отключён), чтобы гистограммы были сравнимы
         table = HashTable(capacity=capacity, hash_fn=fn, max_load_factor=float("inf"))
         for key in keys:
             table.put(key, 0)
         check_invariants(table)
         lengths = table.chain_lengths()
-        print(f"{name}: max цепочка = {max(lengths)}, "
+        print(f"{fn.__name__}: max цепочка = {max(lengths)}, "
               f"пустых бакетов = {lengths.count(0)} из {capacity}")
-        # TODO: построить гистограмму длин цепочек (matplotlib) и включить в отчёт;
-        # TODO: объяснить различие распределений качеством хеш-функций.
+
+        bins = [k - 0.5 for k in range(max(lengths) + 2)]
+        ax.hist(lengths, bins=bins, edgecolor="white", log=True)
+        ax.set_title(fn.__name__)
+        ax.set_xlabel("Длина цепочки")
+        ax.set_xlim(-0.5, max(lengths) + 0.5)
+        ax.set_ylim(0.8, capacity * 1.2)
+        ax.grid(axis="y", alpha=0.25)
+
+    axes[0].set_ylabel("Число бакетов (лог. шкала)")
+    plot_dir = Path(__file__).resolve().with_name("plots")
+    plot_dir.mkdir(exist_ok=True)
+    fig.savefig(plot_dir / f"lab08_variant{seed - 30}_chains.png", dpi=150)
+    plt.close(fig)
 
 
 # ---------------------------------------------------------------------------
@@ -273,11 +295,14 @@ def run_benchmarks(seed: int) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--variant", type=int, required=True, help="номер варианта")
+    ap.add_argument("--chains-only", action="store_true", help="только гистограммы цепочек")
     args = ap.parse_args()
     seed = 30 + args.variant
     random.seed(seed)
     self_check()
     chain_length_experiment(seed)
+    if args.chains_only:
+        return
     run_benchmarks(seed)
 
 
