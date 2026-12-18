@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ЛР 8. Хеш-таблица с отдельным цепочечным хешированием — стартовая заготовка.
-
-Заготовка — это каркас, а не решение: заполните все TODO самостоятельно
-в соответствии с КИМ-08 и правилами использования генеративного ИИ
-(docs/ai-verification.md).
+"""ЛР 8. Хеш-таблица с отдельным цепочечным хешированием.
 
 Запуск: python COMPLETED-LAB-08/lab-08-hash-table.py --variant 14
 """
@@ -134,18 +130,24 @@ class HashTable:
 # ---------------------------------------------------------------------------
 
 
+def expect(condition: bool, message: str) -> None:
+    """Сообщить об ошибке проверки, в том числе при запуске с -O."""
+    if not condition:
+        raise AssertionError(message)
+
+
 def check_invariants(table: HashTable) -> None:
     """Программная проверка инвариантов таблицы (см. docstring HashTable)."""
     n_buckets = len(table._buckets)
     seen: set[str] = set()
     for i, bucket in enumerate(table._buckets):
         for key, _value in bucket:
-            assert table._hash_fn(key, n_buckets) == i, \
-                f"ключ {key!r} лежит не в своём бакете"
-            assert key not in seen, f"ключ {key!r} встречается дважды"
+            expect(table._hash_fn(key, n_buckets) == i,
+                   f"ключ {key!r} лежит не в своём бакете")
+            expect(key not in seen, f"ключ {key!r} встречается дважды")
             seen.add(key)
-    assert sum(table.chain_lengths()) == len(table), \
-        "сумма длин цепочек не равна размеру таблицы"
+    expect(sum(len(bucket) for bucket in table._buckets) == len(table),
+           "сумма длин цепочек не равна размеру таблицы")
 
 
 def random_keys(rng: random.Random, n: int, length: int = 8) -> list[str]:
@@ -160,46 +162,101 @@ def random_keys(rng: random.Random, n: int, length: int = 8) -> list[str]:
     return keys
 
 
-def self_check() -> None:
-    """Граничные и типовые случаи + сверка поведения с эталоном dict."""
-    t = HashTable()
-    assert len(t) == 0
-    assert t.get("нет") is None  # отсутствующий ключ -> default
-    t.put("a", 1)
-    t.put("a", 2)  # обновление значения, а не дубликат
-    assert len(t) == 1 and t.get("a") == 2
-    t.delete("a")
-    assert len(t) == 0
+def check_against_reference(table: HashTable, etalon: dict, keys: list[str]) -> None:
+    """Сверить размер, значения всех тестовых ключей и инварианты."""
+    check_invariants(table)
+    expect(len(table) == len(etalon), "размеры HashTable и dict различаются")
+    expect(table.load_factor == len(etalon) / len(table._buckets),
+           "неверный коэффициент загрузки")
+    expect(table.load_factor <= table._max_load_factor, "пропущен rehash")
+    missing = object()
+    for key in keys:
+        expect(table.get(key, missing) == etalon.get(key, missing),
+               f"get: расхождение с dict для ключа {key!r}")
+
+
+def delete_against_reference(table: HashTable, etalon: dict, key: str) -> None:
+    """Сверить удаление пары и KeyError при отсутствующем ключе."""
     try:
-        t.delete("a")
-        raise AssertionError("delete отсутствующего ключа обязан дать KeyError")
+        del etalon[key]
     except KeyError:
-        pass
+        try:
+            table.delete(key)
+        except KeyError as error:
+            expect(error.args == (key,), "KeyError содержит неверный ключ")
+        else:
+            raise AssertionError(f"delete({key!r}): ожидался KeyError")
+    else:
+        table.delete(key)
 
-    # rehash: после массовой вставки α не превышает порога, ключи не теряются
-    t = HashTable()
-    rng = random.Random(0)
-    for key in random_keys(rng, 100):
-        t.put(key, 0)
-    assert len(t) == 100 and t.load_factor <= t._max_load_factor
-    check_invariants(t)
 
-    # сверка с dict на последовательности случайных операций
+def self_check(seed: int) -> None:
+    """Граничные и типовые случаи + сверка поведения с эталоном dict."""
+    # Схема Горнера сверяется с прямым вычислением полинома.
+    for key in ("", "log", "gol", "hash", "ключ"):
+        polynomial = sum(ord(char) * P ** (len(key) - 1 - i)
+                         for i, char in enumerate(key))
+        for mod in (8, 16, 17):
+            expect(poly_hash(key, mod) == polynomial % mod, f"poly_hash: {key=}, {mod=}")
+
+    # Пустая таблица, пустой ключ, None, коллизии и обновление при α = 0.75.
+    keys = ["", "log", "gol", "l", "hash", "a"]
     t, etalon = HashTable(), {}
+    expect(t.get("нет") is None, "отсутствующий ключ должен вернуть None")
+    check_against_reference(t, etalon, keys)
+    for key, value in zip(keys, (None, 1, 2, 3, 4, 5)):
+        t.put(key, value)
+        etalon[key] = value
+        check_against_reference(t, etalon, keys)
+    expect(t.chain_lengths()[4] == 3, "ожидались три ключа в бакете 4")
+    expect(t.load_factor == 0.75 and len(t._buckets) == 8, "ранний rehash")
+    t.put("gol", 99)
+    etalon["gol"] = 99
+    expect(len(t._buckets) == 8, "rehash при обновлении существующего ключа")
+    check_against_reference(t, etalon, keys)
+
+    for key in ("gol", "log", "l", "hash", "a", "", "gol"):
+        delete_against_reference(t, etalon, key)
+        check_against_reference(t, etalon, keys)
+    expect(len(t) == 0, "таблица должна быть пустой")
+
+    # Проверка точного порога rehash и сохранения всех значений.
+    rng = random.Random(seed)
+    t, etalon = HashTable(), {}
+    keys = random_keys(rng, 100)
+    for value, key in enumerate(keys):
+        old_capacity = len(t._buckets)
+        t.put(key, value)
+        etalon[key] = value
+        expected_capacity = old_capacity
+        if len(etalon) / old_capacity > 0.75:
+            expected_capacity *= 2
+        expect(len(t._buckets) == expected_capacity, f"rehash: {len(etalon)=}")
+        check_against_reference(t, etalon, keys)
+
+    # Одна последовательность из 2000 операций варианта для обеих хеш-функций.
     keys = random_keys(rng, 40)
+    operations = []
     for _ in range(2000):
         key, op = rng.choice(keys), rng.random()
         if op < 0.5:
-            value = rng.randint(0, 999)
-            t.put(key, value)
-            etalon[key] = value
+            operations.append(("put", key, rng.randint(0, 999)))
         elif op < 0.8:
-            assert t.get(key, -1) == etalon.get(key, -1)
-        elif key in etalon:
-            t.delete(key)
-            del etalon[key]
-        assert len(t) == len(etalon)
-    check_invariants(t)
+            operations.append(("get", key, None))
+        else:
+            operations.append(("delete", key, None))
+
+    for hash_fn in (poly_hash, bad_hash):
+        t, etalon = HashTable(hash_fn=hash_fn), {}
+        for op, key, value in operations:
+            if op == "put":
+                t.put(key, value)
+                etalon[key] = value
+            elif op == "get":
+                expect(t.get(key, -1) == etalon.get(key, -1), f"get: {key=}")
+            else:
+                delete_against_reference(t, etalon, key)
+            check_against_reference(t, etalon, keys)
     print("self_check: OK")
 
 
@@ -352,12 +409,14 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--variant", type=int, required=True, help="номер варианта")
     mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--check-only", action="store_true", help="только самопроверка")
     mode.add_argument("--chains-only", action="store_true", help="только гистограммы цепочек")
     mode.add_argument("--benchmark-only", action="store_true", help="только замеры времени")
     args = ap.parse_args()
     seed = 30 + args.variant
-    random.seed(seed)
-    self_check()
+    self_check(seed)
+    if args.check_only:
+        return
     if not args.benchmark_only:
         chain_length_experiment(seed)
     if not args.chains_only:
