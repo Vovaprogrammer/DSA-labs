@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ДЗ 3. Обнаружение аномалий в журналах событий ОС (кейс ГК «Астра») — стартовая заготовка.
-
-Заготовка — это каркас, а не решение: заполните все TODO самостоятельно
-в соответствии с КИМ-03 и правилами использования генеративного ИИ
-(docs/ai-verification.md).
+"""ДЗ 3. Обнаружение аномалий в журналах событий ОС (кейс ГК «Астра»).
 
 Журнал — CSV со строками «timestamp;process;event_type;details», где
 timestamp — дата и время события в формате ISO 8601, строки упорядочены
@@ -12,12 +8,16 @@ timestamp — дата и время события в формате ISO 8601, 
 Журнал и файл-ответ своего варианта:
     python scripts/generate_data.py --variant N --only logs
 
-Запуск: python COMPLETED-CASE-03/case-03-astra-log-anomalies.py --variant N --log <журнал.csv>
+Запуск из корня репозитория:
+    python COMPLETED-CASE-03/case-03-astra-log-anomalies.py --variant N --log <журнал.csv>
+Для итоговой верификации указать --answers <файл-ответ.json>.
 """
+
 from __future__ import annotations
 
 import argparse
 import csv
+import json
 import math
 import random
 import statistics
@@ -194,6 +194,25 @@ def find_bursts(
     }
 
 
+def burst_event_lines(
+    records: list[Record], windows_by_type: dict[str, list[tuple[float, float, int]]]
+) -> set[int]:
+    """Номера строк нужного типа внутри окон, упорядоченных по времени."""
+    found: set[int] = set()
+    window_indices = dict.fromkeys(windows_by_type, 0)
+    for line, (timestamp, _, event_type, _) in enumerate(records):
+        windows = windows_by_type.get(event_type)
+        if not windows:
+            continue
+        index = window_indices[event_type]
+        while index < len(windows) and timestamp >= windows[index][1]:
+            index += 1
+        window_indices[event_type] = index
+        if index < len(windows) and windows[index][0] <= timestamp:
+            found.add(line)
+    return found
+
+
 def prefix_function(pattern: str) -> list[int]:
     """Префикс-функция из ЛР 7: длины наибольших собственных префиксов-суффиксов."""
     m = len(pattern)
@@ -259,20 +278,53 @@ def find_signatures(
 def load_answer_positions(path: str) -> set[int]:
     """Чтение файла-ответа генератора: номера строк журнала с внедрёнными
     аномалиями (для итоговой верификации детектора, не для разработки!)."""
-    # TODO: разобрать файл-ответ, вернуть множество номеров строк
-    raise NotImplementedError
+    with open(path, encoding="utf-8") as file:
+        answers = json.load(file)
+
+    positions: set[int] = set()
+    for burst in answers["bursts"]:
+        positions.update(range(burst["start_index"], burst["end_index"] + 1))
+    for signature in answers["signatures"]:
+        positions.update(signature["indices"])
+    return positions
 
 
-def detector_metrics(found_lines: set[int],
-                     answer_lines: set[int]) -> tuple[float, float]:
+def detector_metrics(
+    found_lines: set[int], answer_lines: set[int]
+) -> tuple[float, float]:
     """Точность и полнота детектора по файлу-ответу.
 
     precision = TP / (TP + FP), recall = TP / (TP + FN); при пустом
     множестве found_lines точность считается равной 0.0 (аналогично
     полнота при пустом answer_lines). Возвращает (precision, recall).
     """
-    # TODO: пересечения множеств; аккуратно обработать пустые множества
-    raise NotImplementedError
+    tp = len(found_lines & answer_lines)
+    precision = tp / len(found_lines) if found_lines else 0.0
+    recall = tp / len(answer_lines) if answer_lines else 0.0
+    return precision, recall
+
+
+def report_metrics(
+    records: list[Record], found_lines: set[int], answer_lines: set[int]
+) -> None:
+    """Вывести метрики и записи с ложными срабатываниями или пропусками."""
+    if any(line < 0 or line >= len(records) for line in answer_lines):
+        raise ValueError("Файл-ответ содержит номера строк вне журнала")
+
+    tp = len(found_lines & answer_lines)
+    fp = found_lines - answer_lines
+    fn = answer_lines - found_lines
+    precision, recall = detector_metrics(found_lines, answer_lines)
+    print(f"\nЭталонных аномальных записей: {len(answer_lines)}")
+    print(f"Обнаруженных аномальных записей: {len(found_lines)}")
+    print(f"TP={tp}, FP={len(fp)}, FN={len(fn)}")
+    print(f"Precision: {precision:.6f} ({precision:.2%})")
+    print(f"Recall: {recall:.6f} ({recall:.2%})")
+    for name, lines in (("Ложные срабатывания", fp), ("Пропущенные аномалии", fn)):
+        print(f"{name}: {len(lines)}")
+        for line in sorted(lines):
+            timestamp, process, event_type, details = records[line]
+            print(f"{line};{timestamp};{process};{event_type};{details}")
 
 
 # ---------------------------------------------------------------------------
@@ -528,10 +580,31 @@ def self_check(seed: int) -> None:
     self_check_windows(seed)
     self_check_signatures(seed)
 
-    # --- метрики детектора: типовой случай и пустые множества ---
-    precision, recall = detector_metrics({1, 2, 3}, {2, 3, 4})
-    assert abs(precision - 2 / 3) < 1e-9 and abs(recall - 2 / 3) < 1e-9
-    assert detector_metrics(set(), {1}) == (0.0, 0.0)  # детектор ничего не нашёл
+    records: list[Record] = [
+        (0.0, "sshd", "login", ""),
+        (0.0, "sshd", "exec", ""),
+        (1.0, "bash", "login", ""),
+        (10.0, "sshd", "login", ""),
+        (11.0, "sshd", "exec", ""),
+        (13.0, "sshd", "login", ""),
+        (14.0, "bash", "exec", ""),
+        (20.0, "sshd", "login", ""),
+    ]
+    windows = {
+        "login": [(0.0, 10.0, 2), (0.0, 10.0, 2), (1.0, 11.0, 2)],
+        "exec": [(11.0, 21.0, 2)],
+    }
+    expect(burst_event_lines(records, windows) == {0, 2, 3, 4, 6}, "ошибка строк окон")
+    expect(burst_event_lines(records, {}) == set(), "ошибка пустого набора окон")
+
+    expect(detector_metrics({1, 2, 3}, {2, 3, 4}) == (2 / 3, 2 / 3), "ошибка метрик")
+    expect(detector_metrics({1, 2}, {1}) == (0.5, 1.0), "ошибка при FP")
+    expect(detector_metrics({1}, {1, 2}) == (1.0, 0.5), "ошибка при FN")
+    expect(detector_metrics({1}, {1}) == (1.0, 1.0), "ошибка полного совпадения")
+    for found, answer in ((set(), {1}), ({1}, set()), (set(), set())):
+        expect(
+            detector_metrics(found, answer) == (0.0, 0.0), "ошибка пустого множества"
+        )
     print("self_check: OK")
 
 
@@ -626,9 +699,11 @@ def run_benchmarks(
 
 
 def main() -> None:
+    """Запуск детектора, бенчмарка или итоговой верификации."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--variant", type=int, required=True, help="номер варианта")
     ap.add_argument("--log", required=True, help="путь к CSV-журналу")
+    ap.add_argument("--answers", help="путь к JSON-файлу-ответу для итоговой сверки")
     ap.add_argument("--event-type", nargs="+", default=BURST_TYPES, help="типы событий")
     ap.add_argument(
         "--threshold", type=int, default=BURST_THRESHOLD, help="порог всплеска"
@@ -639,9 +714,7 @@ def main() -> None:
     )
     args = ap.parse_args()
     records = parse_log(args.log)
-    self_check_frequencies(30 + args.variant)
-    self_check_windows(30 + args.variant)
-    self_check_signatures(30 + args.variant)
+    self_check(30 + args.variant)
     if args.benchmark_only:
         run_benchmarks(
             records, args.event_type, args.threshold, args.signature, args.variant
@@ -670,6 +743,13 @@ def main() -> None:
     for line, signature, position in found:
         print(f"{line};{signature};{position}")
     print("Сверка со str.find: OK")
+
+    if args.answers:
+        burst_lines = burst_event_lines(records, windows_by_type)
+        signature_lines = {line for line, _, _ in found}
+        found_lines = burst_lines | signature_lines
+        answer_lines = load_answer_positions(args.answers)
+        report_metrics(records, found_lines, answer_lines)
 
 
 if __name__ == "__main__":
