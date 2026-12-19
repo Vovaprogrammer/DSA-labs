@@ -14,11 +14,15 @@ import heapq
 import json
 import math
 import random
+import statistics
+import time
 from pathlib import Path
 
 import numpy as np
 
 K = 10
+M_BITS = (4, 8, 12, 16)
+REPEATS = 5
 
 
 def read_embeddings(path: Path) -> tuple[list[str], np.ndarray]:
@@ -107,6 +111,12 @@ def lsh_top_k(
     candidates = table.get(lsh_signature(query, planes))
     local_ids = exact_top_k(query, base[candidates], k)
     return [candidates[i] for i in local_ids]
+
+
+def recall_at_k(exact_ids: list[int], approx_ids: list[int]) -> float:
+    if not exact_ids:
+        return 1.0
+    return len(set(exact_ids) & set(approx_ids)) / len(exact_ids)
 
 
 def expect(condition: bool, message: str) -> None:
@@ -215,6 +225,16 @@ def self_check_lsh(seed: int) -> None:
     print("self_check_lsh: OK")
 
 
+def self_check_recall() -> None:
+    exact = [1, 2, 3, 4]
+    expect(recall_at_k(exact, exact) == 1, "Полное совпадение")
+    expect(recall_at_k(exact, [1, 2, 2, 9]) == 0.5, "Частичное совпадение")
+    expect(recall_at_k(exact, [5, 6, 7, 8]) == 0, "Непересекающиеся ответы")
+    expect(recall_at_k(exact, []) == 0, "Пустой ответ LSH")
+    expect(recall_at_k([1, 2], [1]) == 0.5, "Точная база меньше k")
+    print("self_check_recall: OK")
+
+
 def check_ground_truth(
     answers: list[list[int]], resume_ids: list[str], vacancy_ids: list[str], matches: dict
 ) -> None:
@@ -230,6 +250,66 @@ def check_ground_truth(
         fully_relevant += hits == len(answer)
     print(f"Точный поиск: {relevant}/{total} релевантных вакансий")
     print(f"Все top-{K} релевантны для {fully_relevant}/{len(resume_ids)} резюме")
+
+
+def bench_per_query(fn, queries: np.ndarray) -> float:
+    """Медиана среднего времени одного запроса по пяти повторам серии."""
+    for query in queries:
+        fn(query)
+
+    times = []
+    for _ in range(REPEATS):
+        start = time.perf_counter()
+        for query in queries:
+            fn(query)
+        times.append((time.perf_counter() - start) / len(queries))
+    return statistics.median(times)
+
+
+def run_experiment(
+    resumes: np.ndarray, vacancies: np.ndarray, exact_answers: list[list[int]], seed: int
+) -> None:
+    t_exact = bench_per_query(lambda q: exact_top_k(q, vacancies, K), resumes)
+    print(f"Линейный скан: {t_exact * 1000:.6f} мс/запрос, recall@{K} = 1.0000")
+
+    all_planes = random_hyperplanes(max(M_BITS), vacancies.shape[1], random.Random(seed))
+    for m in M_BITS:
+        planes = all_planes[:m]
+        table = build_index(vacancies, planes)
+        check_index(vacancies, planes, table)
+        t_lsh = bench_per_query(lambda q: lsh_top_k(q, vacancies, K, planes, table), resumes)
+
+        recalls = []
+        counts = []
+        for query, exact in zip(resumes, exact_answers):
+            candidates = table.get(lsh_signature(query, planes))
+            approx = lsh_top_k(query, vacancies, K, planes, table)
+            expect(len(approx) == min(K, len(candidates)), "Размер ответа LSH")
+            expect(len(set(approx)) == len(approx), "Повтор индекса LSH")
+            expect(set(approx) <= set(candidates), "Ответ за пределами бакета")
+            expect(set(approx) & set(exact) == set(candidates) & set(exact), "Сверка с top-k")
+            recalls.append(recall_at_k(exact, approx))
+            counts.append(len(candidates))
+
+        print(
+            f"LSH m={m:2}: {t_lsh * 1000:.6f} мс/запрос, "
+            f"recall@{K} = {statistics.fmean(recalls):.4f}, "
+            f"кандидатов в среднем: {statistics.fmean(counts):.2f}"
+        )
+
+    # Ряд размеров базы для сопоставления замеров с асимптотикой.
+    print("Префиксы базы, m=8:")
+    planes = all_planes[:8]
+    for n in (125, 250, 500, 1000):
+        base = vacancies[:n]
+        table = build_index(base, planes)
+        t_exact = bench_per_query(lambda q: exact_top_k(q, base, K), resumes)
+        t_lsh = bench_per_query(lambda q: lsh_top_k(q, base, K, planes, table), resumes)
+        counts = [len(table.get(lsh_signature(q, planes))) for q in resumes]
+        print(
+            f"N={n:4}: точный {t_exact * 1000:.6f}, LSH {t_lsh * 1000:.6f} мс/запрос, "
+            f"кандидатов в среднем: {statistics.fmean(counts):.2f}"
+        )
 
 
 def main() -> None:
@@ -259,13 +339,10 @@ def main() -> None:
 
     self_check_exact(30 + args.variant)
     self_check_lsh(30 + args.variant)
+    self_check_recall()
     exact_answers = [exact_top_k(query, vacancies, K) for query in resumes]
     check_ground_truth(exact_answers, resume_ids, vacancy_ids, matches)
-
-    planes = random_hyperplanes(8, vacancies.shape[1], random.Random(30 + args.variant))
-    table = build_index(vacancies, planes)
-    check_index(vacancies, planes, table)
-    print("Сверка индекса LSH с эталоном: OK")
+    run_experiment(resumes, vacancies, exact_answers, 30 + args.variant)
 
 
 if __name__ == "__main__":
