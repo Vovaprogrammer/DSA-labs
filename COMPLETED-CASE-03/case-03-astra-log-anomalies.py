@@ -29,6 +29,8 @@ Record = tuple[float, str, str, str]
 Key = tuple[str, str]
 
 WINDOW = 10.0  # ширина скользящего окна, секунд (фиксирована КИМ-03)
+BURST_TYPES = ("login", "net_conn", "exec")
+BURST_THRESHOLD = 10
 
 # ---------------------------------------------------------------------------
 # 1. Хеш-таблица с цепочечным хешированием (переносится из ЛР 8)
@@ -137,8 +139,9 @@ def event_frequencies(records: list[Record]) -> HashTable:
     return table
 
 
-def burst_windows(records: list[Record], event_type: str,
-                  window: float, threshold: int) -> list[tuple[float, float, int]]:
+def burst_windows(
+    records: list[Record], event_type: str, window: float, threshold: int
+) -> list[tuple[float, float, int]]:
     """Всплесковые аномалии: окна [t; t + window), где событий заданного типа
     больше threshold.
 
@@ -147,10 +150,26 @@ def burst_windows(records: list[Record], event_type: str,
     число таких событий в окне превышает threshold, в результат добавляется
     (t_начала, t_конца, счётчик). Журнал упорядочен по времени.
 
-    Реализовать за ОДИН проход методом двух указателей. Сложность: TODO.
+    Фильтрация и движение двух указателей занимают O(n) времени.
     """
-    # TODO: отфильтровать времена событий нужного типа; два указателя по окну
-    raise NotImplementedError
+    times = [timestamp for timestamp, _, event, _ in records if event == event_type]
+    result: list[tuple[float, float, int]] = []
+    left = right = 0
+
+    while left < len(times):
+        start = times[left]
+        end = start + window
+        while right < len(times) and times[right] < end:
+            right += 1
+        count = right - left
+
+        # Одинаковые метки задают одинаковые окна, включая все события в start.
+        while left < len(times) and times[left] == start:
+            if count > threshold:
+                result.append((start, end, count))
+            left += 1
+
+    return result
 
 
 def find_all(text: str, pattern: str) -> list[int]:
@@ -211,8 +230,9 @@ def _naive_substring_positions(text: str, pattern: str) -> list[int]:
         start = i + 1
 
 
-def _naive_burst_windows(records: list[Record], event_type: str,
-                         window: float, threshold: int) -> list[tuple[float, float, int]]:
+def _naive_burst_windows(
+    records: list[Record], event_type: str, window: float, threshold: int
+) -> list[tuple[float, float, int]]:
     """Наивный эталон окон: двойной цикл O(k²) — только для сверки на малых данных."""
     times = [t for (t, _p, e, _d) in records if e == event_type]
     result: list[tuple[float, float, int]] = []
@@ -310,18 +330,57 @@ def self_check_frequencies(seed: int) -> None:
     print("self_check_frequencies: OK")
 
 
+def self_check_windows(seed: int) -> None:
+    """Сверить скользящее окно с наивным эталоном на малых журналах."""
+    burst = [(float(i), "sshd", "login", "") for i in range(6)]
+    quiet = [(100.0 + 20.0 * i, "sshd", "login", "") for i in range(4)]
+    boundary = [
+        (0.0, "sshd", "login", ""),
+        (0.0, "bash", "login", ""),
+        (4.0, "sshd", "login", ""),
+        (9.0, "sshd", "exec", ""),
+        (10.0, "sshd", "login", ""),
+        (10.0, "bash", "login", ""),
+    ]
+    cases = [
+        ([], 3, []),
+        (burst[:1], 1, []),
+        (burst[:1], 0, [(0.0, 10.0, 1)]),
+        (quiet, 1, []),
+        (burst + quiet, 4, [(0.0, 10.0, 6), (1.0, 11.0, 5)]),
+        (boundary, 2, [(0.0, 10.0, 3), (0.0, 10.0, 3), (4.0, 14.0, 3)]),
+    ]
+    for records, threshold, expected in cases:
+        result = burst_windows(records, "login", WINDOW, threshold)
+        expect(result == expected, "ошибка на граничном случае окна")
+        expect(
+            result == _naive_burst_windows(records, "login", WINDOW, threshold),
+            "расхождение с наивным эталоном окна",
+        )
+    expect(burst_windows(boundary, "logout", WINDOW, 0) == [], "тип отсутствует")
+
+    rng = random.Random(seed)
+    for _ in range(200):
+        records = []
+        timestamp = 0.0
+        for _ in range(rng.randint(0, 100)):
+            timestamp += rng.randint(0, 5)
+            records.append((timestamp, "sshd", rng.choice(BURST_TYPES), ""))
+        event_type = rng.choice(BURST_TYPES)
+        window = rng.choice((1.0, 5.0, WINDOW))
+        threshold = rng.randint(0, 8)
+        expect(
+            burst_windows(records, event_type, window, threshold)
+            == _naive_burst_windows(records, event_type, window, threshold),
+            "расхождение с наивным эталоном на случайном журнале",
+        )
+    print("self_check_windows: OK")
+
+
 def self_check(seed: int) -> None:
     """Граничные и типовые случаи + сверка с эталонами из стандартной библиотеки."""
     self_check_frequencies(seed)
-
-    # --- скользящее окно: граничные случаи и сверка с наивным эталоном ---
-    assert burst_windows([], "AUTH_FAIL", WINDOW, 3) == []
-    burst = [(float(i), "sshd", "AUTH_FAIL", "x") for i in range(6)]      # всплеск
-    quiet = [(100.0 + 20.0 * i, "sshd", "AUTH_FAIL", "x") for i in range(4)]  # редкие
-    events = burst + quiet
-    assert burst_windows(events, "AUTH_FAIL", WINDOW, 4) == \
-        _naive_burst_windows(events, "AUTH_FAIL", WINDOW, 4)
-    assert burst_windows(quiet, "AUTH_FAIL", WINDOW, 1) == []             # не всплеск
+    self_check_windows(seed)
 
     # --- поиск сигнатур: перекрытия, отсутствие вхождений, сверка с str.find ---
     text = "abababa segfault at 0xdead segfault"
@@ -379,9 +438,14 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--variant", type=int, required=True, help="номер варианта")
     ap.add_argument("--log", required=True, help="путь к CSV-журналу")
+    ap.add_argument("--event-type", nargs="+", default=BURST_TYPES, help="типы событий")
+    ap.add_argument(
+        "--threshold", type=int, default=BURST_THRESHOLD, help="порог всплеска"
+    )
     args = ap.parse_args()
     records = parse_log(args.log)
     self_check_frequencies(30 + args.variant)
+    self_check_windows(30 + args.variant)
     frequencies = event_frequencies(records)
     check_frequencies(records, frequencies)
     print(f"Вариант {args.variant}. Записей: {len(records)}")
@@ -390,6 +454,13 @@ def main() -> None:
     for (process, event_type), count in sorted(frequencies.items()):
         print(f"{process};{event_type};{count}")
     print("Сверка с Counter: OK")
+
+    print(f"\nВсплесковые окна: {WINDOW:g} с, число событий > {args.threshold}")
+    for event_type in args.event_type:
+        windows = burst_windows(records, event_type, WINDOW, args.threshold)
+        print(f"{event_type}: {len(windows)} окон")
+        for start, end, count in windows:
+            print(f"{start};{end};{count}")
 
 
 if __name__ == "__main__":
