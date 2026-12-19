@@ -26,6 +26,7 @@ from datetime import datetime
 
 # Запись журнала: (timestamp, process, event_type, details)
 Record = tuple[float, str, str, str]
+Key = tuple[str, str]
 
 WINDOW = 10.0  # ширина скользящего окна, секунд (фиксирована КИМ-03)
 
@@ -33,41 +34,69 @@ WINDOW = 10.0  # ширина скользящего окна, секунд (ф�
 # 1. Хеш-таблица с цепочечным хешированием (переносится из ЛР 8)
 # ---------------------------------------------------------------------------
 
+P = 31
+
+
+def poly_hash(key: Key, mod: int) -> int:
+    """Полиномиальный хеш ключа-пары по схеме Горнера из ЛР 8."""
+    h = 0
+    for char in "\0".join(key):
+        h = (h * P + ord(char)) % mod
+    return h
+
 
 class HashTable:
     """Хеш-таблица «ключ → значение» с цепочками (собственная, из ЛР 8).
 
-    Инварианты (проверяются в self_check): каждый ключ лежит в цепочке
-    своего бакета; число элементов равно сумме длин цепочек.
+    Каждый ключ уникален и лежит в цепочке своего бакета;
+    число элементов равно сумме длин цепочек.
     """
+
+    MAX_LOAD_FACTOR = 0.75
 
     def __init__(self, capacity: int = 8) -> None:
         self.capacity = capacity
         self.size = 0
-        self.buckets: list[list[tuple[object, object]]] = [[] for _ in range(capacity)]
+        self.buckets: list[list[tuple[Key, int]]] = [[] for _ in range(capacity)]
 
-    def _index(self, key: object) -> int:
-        """Индекс бакета для ключа (ключи — кортежи строк). Сложность: TODO."""
-        # TODO: собственная хеш-функция + приведение к диапазону бакетов
-        raise NotImplementedError
+    def _index(self, key: Key) -> int:
+        """Индекс бакета для ключа при текущей ёмкости."""
+        return poly_hash(key, self.capacity)
 
-    def put(self, key: object, value: object) -> None:
-        """Вставка или обновление; при переполнении — рехеширование.
+    def put(self, key: Key, value: int) -> None:
+        """Вставить пару или обновить значение существующего ключа."""
+        bucket = self.buckets[self._index(key)]
+        for i, (stored_key, _) in enumerate(bucket):
+            if stored_key == key:
+                bucket[i] = (key, value)
+                return
+        bucket.append((key, value))
+        self.size += 1
+        if self.size / self.capacity > self.MAX_LOAD_FACTOR:
+            self._rehash()
 
-        Амортизированная сложность: TODO (обосновать в отчёте).
-        """
-        # TODO: найти ключ в цепочке, обновить или добавить; следить за size
-        raise NotImplementedError
+    def get(self, key: Key, default: int | None = None) -> int | None:
+        """Вернуть значение по ключу или default, если ключа нет."""
+        bucket = self.buckets[self._index(key)]
+        for stored_key, value in bucket:
+            if stored_key == key:
+                return value
+        return default
 
-    def get(self, key: object, default: object = None) -> object:
-        """Значение по ключу либо default. Ожидаемая сложность: TODO."""
-        # TODO: поиск по цепочке своего бакета
-        raise NotImplementedError
+    def _rehash(self) -> None:
+        """Удвоить число бакетов и заново распределить все пары."""
+        new_capacity = 2 * self.capacity
+        new_buckets: list[list[tuple[Key, int]]] = [[] for _ in range(new_capacity)]
+        for bucket in self.buckets:
+            for key, value in bucket:
+                index = poly_hash(key, new_capacity)
+                new_buckets[index].append((key, value))
+        self.buckets = new_buckets
+        self.capacity = new_capacity
 
-    def items(self) -> list[tuple[object, object]]:
+    def items(self) -> list[tuple[Key, int]]:
         """Все пары (ключ, значение) — для сверки с эталоном (dict/Counter)."""
-        # TODO: собрать пары из всех цепочек
-        raise NotImplementedError
+        return [item for bucket in self.buckets for item in bucket]
 
 
 # ---------------------------------------------------------------------------
@@ -98,11 +127,14 @@ def parse_log(path: str) -> list[Record]:
 def event_frequencies(records: list[Record]) -> HashTable:
     """Частоты типов событий по процессам: ключ (process, event_type) → счётчик.
 
-    Реализуется ТОЛЬКО на собственной HashTable (не dict/Counter).
-    Сложность подсчёта по журналу из n записей: TODO.
+    Ожидаемое время O(n) при ограниченной длине ключей.
     """
-    # TODO: один проход по журналу; get + put для инкремента счётчика
-    raise NotImplementedError
+    table = HashTable()
+    for _timestamp, process, event_type, _details in records:
+        key = (process, event_type)
+        count = table.get(key)
+        table.put(key, 1 if count is None else count + 1)
+    return table
 
 
 def burst_windows(records: list[Record], event_type: str,
@@ -196,35 +228,91 @@ def _naive_burst_windows(records: list[Record], event_type: str,
 # ---------------------------------------------------------------------------
 
 
-def self_check() -> None:
-    """Граничные и типовые случаи + сверка с эталонами из стандартной библиотеки."""
-    # --- хеш-таблица: граничные случаи и сверка с dict ---
-    ht = HashTable()
-    assert ht.get(("sshd", "AUTH_FAIL")) is None      # отсутствующий ключ
-    ht.put(("sshd", "AUTH_FAIL"), 1)
-    ht.put(("sshd", "AUTH_FAIL"), 2)                  # обновление, а не дубль
-    assert ht.get(("sshd", "AUTH_FAIL")) == 2
-    assert len(ht.items()) == 1
-    rng = random.Random(0)
-    reference: dict = {}
-    ht2 = HashTable()
-    for _ in range(500):                              # сверка с эталоном dict
+def expect(condition: bool, message: str) -> None:
+    """Сообщить об ошибке проверки, в том числе при запуске с -O."""
+    if not condition:
+        raise AssertionError(message)
+
+
+def check_invariants(table: HashTable) -> None:
+    """Проверить размещение, уникальность и число ключей."""
+    seen: set[Key] = set()
+    expect(table.capacity == len(table.buckets), "неверная ёмкость")
+    for i, bucket in enumerate(table.buckets):
+        for key, _value in bucket:
+            expect(poly_hash(key, table.capacity) == i, "ключ не в своём бакете")
+            expect(key not in seen, "повторяющийся ключ")
+            seen.add(key)
+    expect(len(seen) == table.size, "неверное число ключей")
+    expect(table.size / table.capacity <= table.MAX_LOAD_FACTOR, "пропущен rehash")
+
+
+def check_frequencies(records: list[Record], table: HashTable) -> None:
+    """Сверить частоты с Counter и проверить инварианты таблицы."""
+    reference = Counter((process, event_type) for _, process, event_type, _ in records)
+    check_invariants(table)
+    items = table.items()
+    expect(dict(items) == reference, "частоты отличаются от Counter")
+    expect(sum(count for _, count in items) == len(records), "неверная сумма частот")
+
+
+def self_check_frequencies(seed: int) -> None:
+    """Граничные и случайные случаи для таблицы и подсчёта частот."""
+    table = HashTable()
+    first, second = ("log", "exec"), ("gol", "exec")
+    expect(table.get(first) is None, "ошибка поиска отсутствующего ключа")
+    expect(table.get(first, 0) == 0, "неверное значение по умолчанию")
+    expect(
+        poly_hash(first, table.capacity) == poly_hash(second, table.capacity),
+        "нет коллизии",
+    )
+    table.put(first, 1)
+    table.put(second, 2)
+    table.put(first, 3)
+    expect(table.get(first) == 3 and table.get(second) == 2, "ошибка в цепочке")
+    expect(table.size == 2, "обновление создало дубликат")
+    check_invariants(table)
+
+    # 500 вставок и обновлений, в том числе несколько рехеширований.
+    rng = random.Random(seed)
+    table = HashTable()
+    reference: dict[Key, int] = {}
+    expected_capacity = table.capacity
+    for _ in range(500):
         key = (f"proc{rng.randint(0, 9)}", f"ev{rng.randint(0, 4)}")
         value = rng.randint(0, 100)
         reference[key] = value
-        ht2.put(key, value)
-    assert sorted(ht2.items()) == sorted(reference.items())
+        table.put(key, value)
+        if len(reference) / expected_capacity > table.MAX_LOAD_FACTOR:
+            expected_capacity *= 2
+        expect(table.capacity == expected_capacity, "неверный порог rehash")
+        expect(table.get(key) == value, "неверное значение")
+        expect(dict(table.items()) == reference, "расхождение с dict")
+        check_invariants(table)
 
-    # --- частоты: пустой журнал и сверка с collections.Counter ---
-    assert event_frequencies([]).items() == []
+    # Пустой журнал, одна запись, повторения и различающиеся пары ключей.
     demo: list[Record] = [
         (0.0, "init", "START", "boot sequence"),
         (1.5, "sshd", "AUTH_FAIL", "invalid password for root"),
         (2.0, "sshd", "AUTH_FAIL", "invalid password for admin"),
-        (3.2, "cron", "EXEC", "job=backup"),
+        (3.2, "sshd", "EXEC", "job=backup"),
+        (4.0, "cron", "EXEC", "job=backup"),
     ]
-    ref = Counter((p, e) for (_t, p, e, _d) in demo)
-    assert sorted(event_frequencies(demo).items()) == sorted(ref.items())
+    for records in ([], demo[:1], [demo[0]] * 100, demo):
+        check_frequencies(records, event_frequencies(records))
+
+    for _ in range(200):
+        records = [
+            (float(i), f"proc{rng.randint(0, 9)}", f"ev{rng.randint(0, 4)}", "")
+            for i in range(rng.randint(0, 200))
+        ]
+        check_frequencies(records, event_frequencies(records))
+    print("self_check_frequencies: OK")
+
+
+def self_check(seed: int) -> None:
+    """Граничные и типовые случаи + сверка с эталонами из стандартной библиотеки."""
+    self_check_frequencies(seed)
 
     # --- скользящее окно: граничные случаи и сверка с наивным эталоном ---
     assert burst_windows([], "AUTH_FAIL", WINDOW, 3) == []
@@ -293,7 +381,15 @@ def main() -> None:
     ap.add_argument("--log", required=True, help="путь к CSV-журналу")
     args = ap.parse_args()
     records = parse_log(args.log)
+    self_check_frequencies(30 + args.variant)
+    frequencies = event_frequencies(records)
+    check_frequencies(records, frequencies)
     print(f"Вариант {args.variant}. Записей: {len(records)}")
+    print(f"Различных пар (process, event_type): {frequencies.size}")
+    print("process;event_type;count")
+    for (process, event_type), count in sorted(frequencies.items()):
+        print(f"{process};{event_type};{count}")
+    print("Сверка с Counter: OK")
 
 
 if __name__ == "__main__":
