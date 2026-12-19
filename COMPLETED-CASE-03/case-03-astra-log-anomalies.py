@@ -18,11 +18,14 @@ from __future__ import annotations
 
 import argparse
 import csv
+import math
 import random
 import statistics
 import time
 from collections import Counter
+from collections.abc import Sequence
 from datetime import datetime
+from pathlib import Path
 
 # Запись журнала: (timestamp, process, event_type, details)
 Record = tuple[float, str, str, str]
@@ -179,6 +182,16 @@ def burst_windows(
             left += 1
 
     return result
+
+
+def find_bursts(
+    records: list[Record], event_types: Sequence[str], threshold: int
+) -> dict[str, list[tuple[float, float, int]]]:
+    """Найти всплесковые окна для всех контролируемых типов событий."""
+    return {
+        event_type: burst_windows(records, event_type, WINDOW, threshold)
+        for event_type in event_types
+    }
 
 
 def prefix_function(pattern: str) -> list[int]:
@@ -527,32 +540,84 @@ def self_check(seed: int) -> None:
 # ---------------------------------------------------------------------------
 
 REPEATS = 5
+SIZES = (1_000, 3_000, 10_000, 30_000, 100_000)
 
 
-def bench(fn, *args) -> float:
-    """Медиана времени выполнения fn(*args) по REPEATS запускам, с прогревом."""
+def bench(fn, *args) -> list[float]:
+    """Время выполнения fn(*args) в секундах по REPEATS запускам, с прогревом."""
     fn(*args)  # прогрев — не учитывается
     times = []
     for _ in range(REPEATS):
         t0 = time.perf_counter()
         fn(*args)
         times.append(time.perf_counter() - t0)
-    return statistics.median(times)
+    return times
 
 
-def run_benchmarks(records: list[Record]) -> None:
-    """Замеры этапов детектора на префиксах журнала разного размера."""
-    sizes = [n for n in (1_000, 3_000, 10_000, 30_000, 100_000) if n <= len(records)]
+def plot_benchmark_results(
+    sizes: list[int], results: dict[str, list[float]], variant: int
+) -> None:
+    """График медианного времени в обеих логарифмических шкалах."""
+    from matplotlib import pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(8.5, 5), layout="constrained")
+    reference_start = min(times[0] for times in results.values()) / 2
+    reference = [reference_start * n / sizes[0] for n in sizes]
+    ax.loglog(sizes, reference, "--", color="gray", label="O(n)")
+    for name, times in results.items():
+        ax.loglog(sizes, times, marker="o", label=name)
+    ax.set_xticks(sizes, [str(n) for n in sizes])
+    ax.set_xlabel("Число записей n")
+    ax.set_ylabel("Медиана времени, с")
+    ax.set_title(f"Время этапов детектора · вариант {variant}")
+    ax.grid(which="both", alpha=0.25)
+    ax.legend()
+
+    plot_dir = Path(__file__).resolve().with_name("plots")
+    plot_dir.mkdir(exist_ok=True)
+    fig.savefig(plot_dir / f"case03_variant{variant}_benchmark.png", dpi=150)
+    plt.close(fig)
+
+
+def run_benchmarks(
+    records: list[Record],
+    event_types: Sequence[str],
+    threshold: int,
+    signatures: list[str],
+    variant: int,
+) -> None:
+    """Замеры каждого этапа детектора на префиксах одного журнала."""
+    sizes = [n for n in SIZES if n <= len(records)]
+    if not sizes:
+        if not records:
+            raise ValueError("Пустой журнал: замеры невозможны")
+        sizes = [len(records)]
+    stages = (
+        ("Частоты", event_frequencies, ()),
+        ("Скользящее окно", find_bursts, (event_types, threshold)),
+        ("КМП", find_signatures, (signatures,)),
+    )
+    results = {name: [] for name, _, _ in stages}
+    print(f"Вариант {variant}, прогрев: 1, повторы: {REPEATS}")
     for n in sizes:
         prefix = records[:n]
         print(f"\nn={n}:")
-        print(f"  частоты:    t={bench(event_frequencies, prefix):.6f} c")
-        print(f"  окно {WINDOW:.0f} c:   t="
-              f"{bench(burst_windows, prefix, 'AUTH_FAIL', WINDOW, 5):.6f} c")
-        print(f"  сигнатуры:  t={bench(find_signatures, prefix, ['segfault']):.6f} c")
-    # TODO: подставить тип события, порог и сигнатуры своего варианта;
-    # TODO: построить графики «время — размер журнала» и сопоставить
-    #       наблюдаемый рост с аналитическими оценками сложности в отчёте.
+        for name, operation, parameters in stages:
+            times = bench(operation, prefix, *parameters)
+            median = statistics.median(times)
+            results[name].append(median)
+            runs = ", ".join(f"{value:.6f}" for value in times)
+            print(f"  {name}: median={median:.6f} c, runs=[{runs}]")
+
+    if len(sizes) > 1:
+        log_sizes = [math.log(n) for n in sizes]
+        print("\nНаклон графика log-log:")
+        for name, medians in results.items():
+            slope = statistics.linear_regression(
+                log_sizes, [math.log(t) for t in medians]
+            ).slope
+            print(f"  {name}: {slope:.3f}")
+    plot_benchmark_results(sizes, results, variant)
 
 
 # ---------------------------------------------------------------------------
@@ -569,11 +634,19 @@ def main() -> None:
         "--threshold", type=int, default=BURST_THRESHOLD, help="порог всплеска"
     )
     ap.add_argument("--signature", nargs="+", default=SIGNATURES, help="сигнатуры")
+    ap.add_argument(
+        "--benchmark-only", action="store_true", help="только замеры этапов"
+    )
     args = ap.parse_args()
     records = parse_log(args.log)
     self_check_frequencies(30 + args.variant)
     self_check_windows(30 + args.variant)
     self_check_signatures(30 + args.variant)
+    if args.benchmark_only:
+        run_benchmarks(
+            records, args.event_type, args.threshold, args.signature, args.variant
+        )
+        return
     frequencies = event_frequencies(records)
     check_frequencies(records, frequencies)
     print(f"Вариант {args.variant}. Записей: {len(records)}")
@@ -584,8 +657,8 @@ def main() -> None:
     print("Сверка с Counter: OK")
 
     print(f"\nВсплесковые окна: {WINDOW:g} с, число событий > {args.threshold}")
-    for event_type in args.event_type:
-        windows = burst_windows(records, event_type, WINDOW, args.threshold)
+    windows_by_type = find_bursts(records, args.event_type, args.threshold)
+    for event_type, windows in windows_by_type.items():
         print(f"{event_type}: {len(windows)} окон")
         for start, end, count in windows:
             print(f"{start};{end};{count}")
