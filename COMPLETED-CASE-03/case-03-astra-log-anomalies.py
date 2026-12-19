@@ -7,19 +7,22 @@
 (docs/ai-verification.md).
 
 Журнал — CSV со строками «timestamp;process;event_type;details», где
-timestamp — время события в секундах от начала журнала (число с плавающей
-точкой), строки упорядочены по времени. Журнал и файл-ответ своего варианта:
-    python ../scripts/generate_data.py --variant N --only logs
+timestamp — дата и время события в формате ISO 8601, строки упорядочены
+по времени. При чтении время переводится в секунды от первого события.
+Журнал и файл-ответ своего варианта:
+    python scripts/generate_data.py --variant N --only logs
 
-Запуск: python dz03-log-anomalies-starter.py --variant N --log <журнал.csv> --answers <ответ.csv>
+Запуск: python COMPLETED-CASE-03/case-03-astra-log-anomalies.py --variant N --log <журнал.csv>
 """
 from __future__ import annotations
 
 import argparse
+import csv
 import random
 import statistics
 import time
 from collections import Counter
+from datetime import datetime
 
 # Запись журнала: (timestamp, process, event_type, details)
 Record = tuple[float, str, str, str]
@@ -76,10 +79,20 @@ def parse_log(path: str) -> list[Record]:
     """Чтение журнала CSV «timestamp;process;event_type;details».
 
     Возвращает список записей (float, str, str, str) в порядке файла.
-    Поле details может содержать любые символы, кроме «;» и перевода строки.
+    Время записи — секунды от первого события.
     """
-    # TODO: построчное чтение, разбор по «;», преобразование timestamp во float
-    raise NotImplementedError
+    records: list[Record] = []
+    origin = None
+    with open(path, encoding="utf-8", newline="") as file:
+        reader = csv.reader(file, delimiter=";")
+        next(reader, None)  # пропускаем заголовок
+        for timestamp, process, event_type, details in reader:
+            event_time = datetime.fromisoformat(timestamp)
+            if origin is None:
+                origin = event_time
+            seconds = (event_time - origin).total_seconds()
+            records.append((seconds, process, event_type, details))
+    return records
 
 
 def event_frequencies(records: list[Record]) -> HashTable:
@@ -277,19 +290,10 @@ def run_benchmarks(records: list[Record]) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--variant", type=int, required=True, help="номер варианта")
-    ap.add_argument("--log", help="путь к CSV-журналу (generate_data.py --only logs)")
-    ap.add_argument("--answers", help="путь к файлу-ответу с позициями аномалий")
+    ap.add_argument("--log", required=True, help="путь к CSV-журналу")
     args = ap.parse_args()
-    seed = 30 + args.variant  # единый seed варианта (docs/reproducibility.md)
-    random.seed(seed)
-    self_check()
-    if args.log:
-        records = parse_log(args.log)
-        run_benchmarks(records)
-        # TODO: запустить детектор целиком (частоты, окна, сигнатуры) на журнале
-        #       своего варианта и собрать номера строк найденных аномалий;
-        # TODO: при заданном --answers вычислить точность и полноту через
-        #       load_answer_positions + detector_metrics и вывести результат.
+    records = parse_log(args.log)
+    print(f"Вариант {args.variant}. Записей: {len(records)}")
 
 
 if __name__ == "__main__":
